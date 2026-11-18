@@ -1,6 +1,6 @@
 # 0005. Self-hosted sign-up is invite-only after the first admin
 
-- Status: accepted
+- Status: accepted; the first-start flow is superseded by [0015](0015-login-providers-in-the-ui.md)
 - Date: 2026-11-18
 
 ## Context

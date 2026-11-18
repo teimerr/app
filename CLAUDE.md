@@ -27,6 +27,8 @@ pnpm e2e:coverage && pnpm e2e      # Playwright against the exported web build
 pnpm api:generate                  # after any API change; commit the result
 ```
 
+Run the server with `DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr LOG_FORMAT=console uv run teimerr web`. [docs/configuration.md](docs/configuration.md) lists every setting.
+
 ## Layout
 
 | Path | What |
@@ -45,13 +47,19 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 - Every table with user data has `user_id … references users on delete cascade`, an index starting with `user_id`, and forced row-level security with a policy. [0.3: meta-test]
 - Every request and job runs in a transaction that first sets `app.user_id`, as the `app` role. The `system` role bypasses row-level security and is only for cross-user work: fan-out jobs, login lookup, invite redemption.
 - No per-user state in module globals or process memory. Use the database, `per_user_lock` and `coalesce`. 007 kept replan state in module globals, which only works for one user in one process.
-- Environment settings describe the instance only. Per-user preferences live in the database.
+- Environment settings describe the instance only and live in `teimerr.settings.Settings`, documented in [docs/configuration.md](docs/configuration.md). Per-user preferences and login providers live in the database (decision 0015). [test: every setting documented]
 - Async all the way: no sync SQLAlchemy sessions or engines, no blocking calls in async code. [ruff TID251, ASYNC]
 - Postgres: JSONB never JSON [ruff TID251], `timestamptz`, state columns are text with a CHECK constraint, keys from `uuidv7()`.
 - Routers stay thin. Logic lives in services that the API and the jobs both call.
-- App-facing endpoints live under `/api/v1`. The only routes outside it are `GET /api/server-info`, which tells an app what a server supports, and the health checks `/healthz` and `/readyz`, which deployments depend on. The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [CI: oasdiff breaking-change check, generated client up to date]
+- App-facing endpoints live under `/api/v1`. The only routes outside it are `GET /api/server-info`, which tells an app what a server supports, and the health checks `/healthz` and `/readyz`, which deployments depend on. The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [test_api_contract; CI: oasdiff breaking-change check, generated client up to date]
+- Every error response is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.errors.ApiError`, never `HTTPException`. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]
 - The app talks to whichever server the user chose. No hard-coded Teimerr hostnames [ESLint]; features come from `GET /api/server-info`.
 - Code that ships to phones (`apps/app/src`, `packages/*/src`) can't assume web or Node globals behave the same on React Native. [ESLint: no global `URL`]
+
+## Logs and error reports
+
+- Log with `structlog.stdlib.get_logger(__name__)` and key-value pairs: `log.info("task_created", task_id=task.id)`. Every line carries `request_id` during a request.
+- Logs and exception messages hold IDs, not content: no task titles, email text, tokens or query strings. Logs and error reports replace the messages of libraries that quote rows or input (`teimerr.redaction`), and error reports drop request data and local variables [test_request_context, test_error_tracking]. The messages of our own exceptions are kept, so they must not contain content either.
 
 ## Tests
 

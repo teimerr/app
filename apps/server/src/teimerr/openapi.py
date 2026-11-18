@@ -13,6 +13,7 @@ from teimerr.app import create_app
 
 
 def render_spec() -> str:
+    # The app isn't started, so no settings or database are needed.
     spec: dict[str, Any] = create_app().openapi()
     return json.dumps(spec, indent=2, sort_keys=True) + "\n"
 
