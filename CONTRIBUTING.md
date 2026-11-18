@@ -1,0 +1,49 @@
+# Contributing to Teimerr
+
+Thanks for helping. This file covers setup, the checks your change has to pass, and the contributor license agreement.
+
+## Setup
+
+You need Node 24.3 or newer, [pnpm](https://pnpm.io/installation) 12, [uv](https://docs.astral.sh/uv/) and Docker.
+
+```sh
+uv sync                          # Python 3.14 and the server's dependencies
+pnpm install                     # app and TypeScript packages
+docker compose up -d --wait db   # Postgres 18 + pgvector for the tests
+pnpm --filter @teimerr/app start # the app in Expo (press w for web)
+```
+
+## Checks
+
+CI runs these on every pull request, and all of them have to pass:
+
+```sh
+uv run ruff format --check . && uv run ruff check . && uv run pyright && uv run pytest
+pnpm lint && pnpm typecheck && pnpm test
+pnpm e2e:coverage && pnpm e2e
+```
+
+On top of that, CI checks that `packages/api-client` matches the server's OpenAPI spec (run `pnpm api:generate` after changing the API and commit the result) and that the spec has no breaking changes compared with `main`.
+
+## Pull requests
+
+- Keep each pull request to one reviewable change, with tests.
+- Every screen in the app needs a Playwright spec under `apps/app/e2e/` that visits it. `pnpm e2e:coverage` tells you which ones are missing.
+- When you fix a bug, fix its cause rather than the symptom, and add a check that would have caught it: a lint rule, a type or a test. [CLAUDE.md](CLAUDE.md) explains where these go; it holds the project's architecture rules for people and coding agents alike.
+- Larger changes start with a short design note in an issue, so we can agree on the approach before you write the code.
+
+## Contributor license agreement
+
+Before your first pull request can be merged, you sign the [CLA](CLA.md) by commenting on the pull request:
+
+> I have read the CLA Document and I hereby sign the CLA
+
+A bot asks you to do this and records your signature. You sign once, for all your future contributions. The CLA lets the project ship the app in the App Store and Google Play, whose terms conflict with GPL-family licenses for code the publisher doesn't hold the rights to. The reasoning is in [decision 0003](docs/decisions/0003-agpl-license-with-cla.md).
+
+## License
+
+Teimerr is licensed under the [GNU Affero General Public License v3.0](LICENSE).
+
+## Security issues
+
+Please don't open public issues for vulnerabilities. See [SECURITY.md](SECURITY.md).

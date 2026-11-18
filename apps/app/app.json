@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "Teimerr",
+    "slug": "teimerr",
+    "owner": "teimerr",
+    "version": "0.0.0",
+    "scheme": "teimerr",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "app.teimerr"
+    },
+    "android": {
+      "package": "app.teimerr"
+    },
+    "web": {
+      "output": "single"
+    },
+    "plugins": ["expo-router"],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

@@ -1,0 +1,16 @@
+[project]
+name = "teimerr-server"
+version = "0.0.0"
+description = "Teimerr API server and background worker"
+license = "AGPL-3.0-only"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.165.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.18,<0.10"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "teimerr"

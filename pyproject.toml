@@ -1,0 +1,80 @@
+# uv workspace root. It has no package of its own; it holds the shared
+# dev tools and their config so `uv run ruff|pyright|pytest` work from here.
+
+[tool.uv.workspace]
+members = ["apps/server"]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.16.2",
+    "psycopg[binary]>=3.3.9",
+    "pyright[nodejs]>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.5",
+    "teimerr-server",
+]
+
+[tool.uv.sources]
+teimerr-server = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+src = ["apps/server/src", "apps/server/tests"]
+
+[tool.ruff.lint]
+select = [
+    "A",     # builtins shadowing
+    "ARG",   # unused arguments
+    "ASYNC", # blocking calls inside async code
+    "B",     # bugbear
+    "C4",    # comprehensions
+    "DTZ",   # naive datetimes
+    "E",
+    "W",     # pycodestyle
+    "ERA",   # commented-out code
+    "F",     # pyflakes
+    "I",     # import order
+    "N",     # naming
+    "PGH",   # blanket noqa / type: ignore
+    "PT",    # pytest style
+    "PTH",   # pathlib over os.path
+    "RET",   # return statements
+    "RUF",
+    "S",     # bandit security checks
+    "SIM",   # simplifications
+    "T20",   # print()
+    "TID",   # banned APIs, see below
+    "UP",    # pyupgrade
+]
+
+[tool.ruff.lint.per-file-ignores]
+"apps/server/tests/**" = ["S101"] # assert is how pytest works
+
+# Project rules. Each entry is a mistake that must not come back; the message
+# says what to use instead. Add to this list when you fix a bug whose cause can
+# be named as an import or call (see CLAUDE.md, "Fixing mistakes").
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"sqlalchemy.create_engine".msg = "Async only: use sqlalchemy.ext.asyncio.create_async_engine."
+"sqlalchemy.engine.create_engine".msg = "Async only: use sqlalchemy.ext.asyncio.create_async_engine."
+"sqlalchemy.orm.Session".msg = "Async only: use sqlalchemy.ext.asyncio.AsyncSession. 007 blocked the event loop with sync sessions in async code."
+"sqlalchemy.orm.sessionmaker".msg = "Async only: use sqlalchemy.ext.asyncio.async_sessionmaker."
+"sqlalchemy.JSON".msg = "Use sqlalchemy.dialects.postgresql.JSONB; JSON columns are never used."
+"sqlalchemy.types.JSON".msg = "Use sqlalchemy.dialects.postgresql.JSONB; JSON columns are never used."
+"requests".msg = "Use httpx2's AsyncClient."
+"httpx".msg = "Use httpx2, httpx's successor. Starlette's TestClient is typed against httpx2 and warns on httpx."
+
+[tool.pyright]
+include = ["apps/server/src", "apps/server/tests"]
+pythonVersion = "3.14"
+typeCheckingMode = "strict"
+reportUnnecessaryTypeIgnoreComment = "error"
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["apps/server/tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+xfail_strict = true
+markers = ["db: needs the Postgres from compose.yaml (or TEST_DATABASE_URL)"]
+filterwarnings = ["error"]

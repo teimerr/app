@@ -1,0 +1,25 @@
+{
+  "name": "teimerr",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": "^24.3.0 || >=26"
+  },
+  "scripts": {
+    "lint": "eslint . --max-warnings 0 && node scripts/check-lint-coverage.mjs",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "e2e": "pnpm --filter @teimerr/app e2e",
+    "e2e:coverage": "pnpm --filter @teimerr/app e2e:coverage",
+    "api:generate": "uv run python -m teimerr.openapi --output packages/api-client/openapi.json && pnpm --filter @teimerr/api-client generate"
+  },
+  "devDependencies": {
+    "@eslint/compat": "^2.1.1",
+    "eslint": "catalog:",
+    "eslint-config-expo": "catalog:",
+    "eslint-plugin-playwright": "catalog:",
+    "globals": "^16.5.0",
+    "typescript": "catalog:"
+  }
+}
