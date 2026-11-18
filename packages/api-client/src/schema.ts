@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/server-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Server Info */
+        get: operations["server_info_api_server_info_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -21,10 +38,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/readyz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Readyz */
+        get: operations["readyz_readyz_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AppErrorReporting
+         * @description Where the app sends crash reports: the operator of this server (decision 0016).
+         */
+        AppErrorReporting: {
+            /** Environment */
+            environment: string;
+            /** Sentry Dsn */
+            sentry_dsn: string;
+        };
+        /** FieldError */
+        FieldError: {
+            /**
+             * Loc
+             * @description Where the invalid value is, e.g. body, title
+             */
+            loc: (string | number)[];
+            /** Msg */
+            msg: string;
+            /** Type */
+            type: string;
+        };
         /** Health */
         Health: {
             /**
@@ -32,6 +88,61 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /**
+         * Problem
+         * @description An error, in the Problem Details format (RFC 9457).
+         */
+        Problem: {
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Errors
+             * @description Only on 422: which parts of the request were invalid
+             */
+            errors?: components["schemas"]["FieldError"][] | null;
+            /**
+             * Request Id
+             * @description Also in the X-Request-ID header and the server's logs
+             */
+            request_id?: string | null;
+            /** Status */
+            status: number;
+            /**
+             * Title
+             * @description The HTTP status phrase
+             */
+            title: string;
+            /**
+             * Type
+             * @default about:blank
+             */
+            type: string;
+        };
+        /** ServerInfo */
+        ServerInfo: {
+            /**
+             * Api Versions
+             * @description API versions this server serves, e.g. v1
+             */
+            api_versions: string[];
+            /** @description Null: the app sends no crash reports while connected to this server */
+            app_error_reporting: components["schemas"]["AppErrorReporting"] | null;
+            /**
+             * Features
+             * @description Optional features this server offers. Apps ignore names they don't know.
+             */
+            features: string[];
+            /**
+             * Min App Version
+             * @description Older apps must update before using this server
+             */
+            min_app_version: string;
+            /**
+             * Version
+             * @description The server's release
+             */
+            version: string;
         };
     };
     responses: never;
@@ -42,6 +153,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    server_info_api_server_info_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerInfo"];
+                };
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     healthz_healthz_get: {
         parameters: {
             query?: never;
@@ -58,6 +198,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readyz_readyz_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

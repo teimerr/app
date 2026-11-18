@@ -63,6 +63,9 @@ select = [
 "sqlalchemy.types.JSON".msg = "Use sqlalchemy.dialects.postgresql.JSONB; JSON columns are never used."
 "requests".msg = "Use httpx2's AsyncClient."
 "httpx".msg = "Use httpx2, httpx's successor. Starlette's TestClient is typed against httpx2 and warns on httpx."
+"fastapi.HTTPException".msg = "Raise teimerr.errors.ApiError, so the response is a problem+json object (RFC 9457)."
+"fastapi.exceptions.HTTPException".msg = "Raise teimerr.errors.ApiError, so the response is a problem+json object (RFC 9457)."
+"starlette.exceptions.HTTPException".msg = "Raise teimerr.errors.ApiError, so the response is a problem+json object (RFC 9457)."
 
 [tool.pyright]
 include = ["apps/server/src", "apps/server/tests"]

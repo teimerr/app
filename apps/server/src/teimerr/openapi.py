@@ -9,11 +9,17 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from pydantic import PostgresDsn
+
 from teimerr.app import create_app
+from teimerr.settings import Settings
 
 
 def render_spec() -> str:
-    spec: dict[str, Any] = create_app().openapi()
+    # The spec doesn't depend on settings, but building the app needs them.
+    # Nothing connects to this database.
+    settings = Settings(database_url=PostgresDsn("postgresql://openapi@localhost/openapi"))
+    spec: dict[str, Any] = create_app(settings).openapi()
     return json.dumps(spec, indent=2, sort_keys=True) + "\n"
 
 

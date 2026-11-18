@@ -38,3 +38,5 @@ Name the file `NNNN-short-kebab-title.md` and keep it to roughly 10 to 30 lines.
 - [0012. The app owns a Teimerr calendar in Google](0012-app-owned-teimerr-calendar.md)
 - [0013. Playwright end-to-end tests are required](0013-playwright-e2e-tests-required.md)
 - [0014. Corrections become checks, not prose](0014-corrections-become-checks.md)
+- [0015. Login providers are set in the UI, not in the environment](0015-login-providers-in-the-ui.md)
+- [0016. App crash reports go to whoever runs the server](0016-app-crash-reports-go-to-the-servers-operator.md)
