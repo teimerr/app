@@ -1,0 +1,219 @@
+"""Tables, as SQLAlchemy models.
+
+The migrations in `teimerr.migrations` create the schema, including what the
+models can't express: roles, grants and row-level security.
+test_models_match_migrations keeps the two in step, and test_schema checks
+the conventions on the migrated database:
+
+- Every table with user data has a `user_id` that references `users` with
+  `ON DELETE CASCADE`, and an index that starts with it.
+- A foreign key between two users' tables includes `user_id`, so a row can
+  never point at another user's row.
+- Keys come from `uuidv7()`, timestamps are `timestamptz`, documents are JSONB,
+  and states are text with a CHECK constraint.
+"""
+
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    LargeBinary,
+    MetaData,
+    Text,
+    UniqueConstraint,
+    func,
+    null,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+# Names the migrations use too; Alembic compares indexes and constraints by name.
+NAMING_CONVENTION = {
+    "pk": "pk_%(table_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_N_name)s",
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+    "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+}
+
+type UserRole = Literal["admin", "member"]
+type LoginKind = Literal["google", "oidc"]
+type IdentityProvider = Literal["google", "apple", "oidc"]
+type Client = Literal["ios", "android", "web"]
+type PushPlatform = Literal["ios", "android"]
+type TaskStatus = Literal["open", "done"]
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
+    # Load server-generated values (keys, created_at, updated_at) with RETURNING
+    # when a row is written. A session closes with its block, so a value left
+    # to load later could never be read.
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy reads this class attribute
+    type_annotation_map = {  # noqa: RUF012 - SQLAlchemy reads this class attribute
+        str: Text(),
+        bytes: LargeBinary(),
+        datetime: DateTime(timezone=True),
+        dict[str, Any]: JSONB(),
+        # States are text with a CHECK constraint, never Postgres enums.
+        UserRole: Text(),
+        LoginKind: Text(),
+        IdentityProvider: Text(),
+        Client: Text(),
+        PushPlatform: Text(),
+        TaskStatus: Text(),
+    }
+
+
+def _one_of(column: str, values: tuple[str, ...]) -> CheckConstraint:
+    allowed = ", ".join(f"'{value}'" for value in values)
+    return CheckConstraint(f"{column} IN ({allowed})", name=column)
+
+
+def _nullable(*args: Any) -> Any:
+    """A nullable column. Without a value, the ORM writes NULL itself, so the
+    attribute is loaded after the write instead of left to load later."""
+    return mapped_column(*args, default=null())
+
+
+Id = Annotated[UUID, mapped_column(primary_key=True, server_default=text("uuidv7()"))]
+UserId = Annotated[UUID, mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)]
+CreatedAt = Annotated[datetime, mapped_column(server_default=func.now())]
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (_one_of("role", ("admin", "member")),)
+
+    id: Mapped[Id]
+    email: Mapped[str]
+    display_name: Mapped[str | None] = _nullable()
+    role: Mapped[UserRole] = mapped_column(server_default="member")
+    created_at: Mapped[CreatedAt]
+
+
+class UserSettings(Base):
+    __tablename__ = "user_settings"
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    timezone: Mapped[str] = mapped_column(server_default="UTC")
+    locale: Mapped[str] = mapped_column(server_default="en")
+    working_hours: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+
+
+class AuthIdentity(Base):
+    """A login at an identity provider. `sub` is unique only within its issuer."""
+
+    __tablename__ = "auth_identities"
+    __table_args__ = (
+        _one_of("provider", ("google", "apple", "oidc")),
+        UniqueConstraint("issuer", "subject"),
+    )
+
+    id: Mapped[Id]
+    user_id: Mapped[UserId]
+    provider: Mapped[IdentityProvider]
+    issuer: Mapped[str]
+    subject: Mapped[str]
+    email: Mapped[str | None] = _nullable()
+    created_at: Mapped[CreatedAt]
+
+
+class LoginProvider(Base):
+    """An instance setting (decision 0015). Only teimerr_system can read it."""
+
+    __tablename__ = "login_providers"
+    __table_args__ = (
+        _one_of("kind", ("google", "oidc")),
+        CheckConstraint("(kind = 'oidc') = (issuer IS NOT NULL)", name="issuer"),
+        UniqueConstraint("kind"),
+    )
+
+    id: Mapped[Id]
+    kind: Mapped[LoginKind]
+    issuer: Mapped[str | None] = _nullable()
+    client_id: Mapped[str]
+    client_secret_ct: Mapped[bytes]
+    key_version: Mapped[int]
+    updated_by: Mapped[UUID | None] = _nullable(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class Invite(Base):
+    """Instance-wide. teimerr_app reaches invites only as an admin."""
+
+    __tablename__ = "invites"
+    __table_args__ = (
+        CheckConstraint("(used_by IS NULL) = (used_at IS NULL)", name="used"),
+        UniqueConstraint("code_hash"),
+    )
+
+    id: Mapped[Id]
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    email: Mapped[str | None] = _nullable()
+    code_hash: Mapped[bytes]
+    expires_at: Mapped[datetime]
+    used_by: Mapped[UUID | None] = _nullable(ForeignKey("users.id", ondelete="CASCADE"))
+    used_at: Mapped[datetime | None] = _nullable()
+    created_at: Mapped[CreatedAt]
+
+
+class DeviceSession(Base):
+    __tablename__ = "device_sessions"
+    __table_args__ = (
+        _one_of("client", ("ios", "android", "web")),
+        UniqueConstraint("refresh_hash"),
+        # The target of composite foreign keys from other users' tables.
+        UniqueConstraint("id", "user_id"),
+    )
+
+    id: Mapped[Id]
+    user_id: Mapped[UserId]
+    client: Mapped[Client]
+    device_name: Mapped[str | None] = _nullable()
+    refresh_hash: Mapped[bytes]
+    family_id: Mapped[UUID]
+    expires_at: Mapped[datetime]
+    last_used_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    revoked_at: Mapped[datetime | None] = _nullable()
+    created_at: Mapped[CreatedAt]
+
+
+class PushDevice(Base):
+    __tablename__ = "push_devices"
+    __table_args__ = (
+        _one_of("platform", ("ios", "android")),
+        UniqueConstraint("session_id"),
+        ForeignKeyConstraint(
+            ["session_id", "user_id"],
+            ["device_sessions.id", "device_sessions.user_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    id: Mapped[Id]
+    user_id: Mapped[UserId]
+    session_id: Mapped[UUID]
+    platform: Mapped[PushPlatform]
+    expo_token: Mapped[str]
+    created_at: Mapped[CreatedAt]
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    __table_args__ = (_one_of("status", ("open", "done")),)
+
+    id: Mapped[Id]
+    user_id: Mapped[UserId]
+    title: Mapped[str]
+    status: Mapped[TaskStatus] = mapped_column(server_default="open")
+    created_at: Mapped[CreatedAt]
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())

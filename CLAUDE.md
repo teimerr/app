@@ -27,7 +27,7 @@ pnpm e2e:coverage && pnpm e2e      # Playwright against the exported web build
 pnpm api:generate                  # after any API change; commit the result
 ```
 
-Run the server with `DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr LOG_FORMAT=console uv run teimerr web`. [docs/configuration.md](docs/configuration.md) lists every setting.
+Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr`, then `uv run teimerr migrate` and `LOG_FORMAT=console uv run teimerr web`. [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run.
 
 ## Layout
 
@@ -44,12 +44,15 @@ Run the server with `DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/te
 
 The checks named in brackets enforce a rule today. Rules without one get a check when the code they govern arrives.
 
-- Every table with user data has `user_id … references users on delete cascade`, an index starting with `user_id`, and forced row-level security with a policy. [0.3: meta-test]
-- Every request and job runs in a transaction that first sets `app.user_id`, as the `app` role. The `system` role bypasses row-level security and is only for cross-user work: fan-out jobs, login lookup, invite redemption.
+- Every table with user data has `user_id … references users on delete cascade`, an index starting with `user_id`, and forced row-level security with a policy for `teimerr_app` and one for `teimerr_system`. A foreign key between two users' tables includes `user_id`, so a row can't point at another user's row. [test_schema]
+- Every new table with `user_id` gets a factory in `ROW_FACTORIES` (`apps/server/tests/factories.py`), and its `teimerr_app` grants go into `APP_PRIVILEGES` with the reason. Narrow a policy with `AS RESTRICTIVE`, never a second permissive one. [test_tenancy: cross-user tests; test_schema]
+- Every request and job uses `Database.user_session(user_id)`, which runs each transaction as `teimerr_app` with `app.user_id` set. `Database.system_session()` sees every user's rows and is only for cross-user work: fan-out jobs, login lookup, invite redemption. Nothing else switches roles or sets `app.user_id`; a connection opened any other way sees no rows. [test_db_scoping]
 - No per-user state in module globals or process memory. Use the database, `per_user_lock` and `coalesce`. 007 kept replan state in module globals, which only works for one user in one process.
 - Environment settings describe the instance only and live in `teimerr.settings.Settings`, documented in [docs/configuration.md](docs/configuration.md). Per-user preferences and login providers live in the database (decision 0015). [test: every setting documented]
 - Async all the way: no sync SQLAlchemy sessions or engines, no blocking calls in async code. [ruff TID251, ASYNC]
-- Postgres: JSONB never JSON [ruff TID251], `timestamptz`, state columns are text with a CHECK constraint, keys from `uuidv7()`.
+- Postgres: JSONB never JSON, `timestamptz`, text never `varchar`, state columns are text with a CHECK constraint, keys from `uuidv7()`. [test_schema; ruff TID251 for `JSON` and `Enum`]
+- Rows come back whole from a write: models keep `Base`'s `eager_defaults`, and nullable columns are declared with `_nullable()`. Sessions close with their block, so a value left to load later can't be read. [test_models]
+- Migrations are hand-written SQL in `apps/server/src/teimerr/migrations/versions/`; start one with `uv run alembic -c apps/server/alembic.ini revision --rev-id 0002 -m "…"`. A table's row-level security and grants go into the migration that creates it. Change `teimerr.models` with it. [test_migrations: models match, every revision downgrades]
 - Routers stay thin. Logic lives in services that the API and the jobs both call.
 - App-facing endpoints live under `/api/v1`. The only routes outside it are `GET /api/server-info`, which tells an app what a server supports, and the health checks `/healthz` and `/readyz`, which deployments depend on. The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [test_api_contract; CI: oasdiff breaking-change check, generated client up to date]
 - Every error response is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.errors.ApiError`, never `HTTPException`. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]

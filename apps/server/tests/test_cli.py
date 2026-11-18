@@ -10,6 +10,8 @@ import time
 import httpx2
 import pytest
 
+from conftest import create_database, drop_database
+
 STARTUP_TIMEOUT_SECONDS = 20
 
 
@@ -55,6 +57,27 @@ def test_web_serves_the_api_and_logs_only_json(database_url: str) -> None:
     events = {(line["logger"], line["event"].split(" on ")[0]) for line in lines}
     assert ("uvicorn.error", "Uvicorn running") in events
     assert ("teimerr.request_context", "request") in events
+
+
+def _migrate(url: str) -> tuple[int, list[str]]:
+    """Runs `teimerr migrate`; returns the exit code and the logged events."""
+    process = _run_teimerr("migrate", env={**os.environ, "DATABASE_URL": url})
+    _, stderr = process.communicate(timeout=60)
+    return process.returncode, [str(json.loads(line)["event"]) for line in stderr.splitlines()]
+
+
+@pytest.mark.db
+def test_migrate_brings_a_fresh_database_up_to_date(database_url: str) -> None:
+    url = create_database(database_url)
+    try:
+        first_code, first_events = _migrate(url)
+        second_code, second_events = _migrate(url)
+    finally:
+        drop_database(database_url, url)
+
+    assert (first_code, second_code) == (0, 0)
+    assert any(event.startswith("Running upgrade") for event in first_events), first_events
+    assert not any(event.startswith("Running upgrade") for event in second_events)
 
 
 def test_web_explains_missing_settings_without_a_traceback() -> None:

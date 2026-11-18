@@ -1,9 +1,11 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import UNREACHABLE_DATABASE_URL, make_settings
+from conftest import UNREACHABLE_DATABASE_URL, LogCapture, make_settings
+from teimerr import db
 from teimerr.app import create_app
 from teimerr.errors import PROBLEM_MEDIA_TYPE
+from teimerr.settings import Settings
 
 
 def test_healthz_reports_ok(client: TestClient) -> None:
@@ -36,3 +38,26 @@ def test_openapi_spec_is_served_under_api(client: TestClient) -> None:
 
     assert response.status_code == 200
     assert response.json()["info"]["title"] == "Teimerr"
+
+
+@pytest.mark.db
+def test_readyz_says_to_migrate_when_the_roles_are_missing(
+    settings: Settings, logs: LogCapture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As on a fresh server where `teimerr migrate` never ran.
+    monkeypatch.setattr(db, "APP_ROLE", "teimerr_role_that_does_not_exist")
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "The database isn't set up yet: run `teimerr migrate`."
+    assert logs.events("database_not_migrated")
+    assert not logs.events("database_unreachable")
+
+
+def test_readyz_does_not_blame_migrations_when_postgres_is_down(logs: LogCapture) -> None:
+    with TestClient(create_app(make_settings(UNREACHABLE_DATABASE_URL))) as client:
+        client.get("/readyz")
+
+    assert logs.events("database_unreachable")
+    assert not logs.events("database_not_migrated")

@@ -6,7 +6,7 @@ from fastapi import FastAPI
 
 from teimerr import SERVER_VERSION
 from teimerr.api import health, server_info, v1
-from teimerr.db import create_db_engine
+from teimerr.db import Database, create_db_engine
 from teimerr.errors import PROBLEM_RESPONSES, install_error_handlers, use_problem_media_type
 from teimerr.request_context import RequestContextMiddleware
 from teimerr.settings import Settings
@@ -35,13 +35,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         resolved = settings if settings is not None else Settings.from_env()
-        engine = create_db_engine(resolved)
+        database = Database(create_db_engine(resolved))
         app.state.settings = resolved
-        app.state.engine = engine
+        app.state.database = database
         try:
             yield
         finally:
-            await engine.dispose()
+            await database.dispose()
 
     app = _TeimerrApi(
         title="Teimerr",
