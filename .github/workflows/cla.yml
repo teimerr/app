@@ -32,7 +32,8 @@ jobs:
           path-to-document: https://github.com/${{ github.repository }}/blob/main/CLA.md
           path-to-signatures: signatures/version1/cla.json
           branch: cla-signatures
-          allowlist: dependabot[bot],github-actions[bot],renovate[bot]
+          # The maintainer holds the rights already; bots don't contribute code.
+          allowlist: kjell5317,dependabot[bot],github-actions[bot],renovate[bot]
 
   # A required check has to report on merge-queue commits too, or the queue
   # waits forever. Signatures were checked on the pull request before it could
