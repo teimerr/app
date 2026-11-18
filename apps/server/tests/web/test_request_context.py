@@ -5,10 +5,10 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import LogCapture
-from teimerr.logs import configure_logging
-from teimerr.redaction import REMOVED_MESSAGE
-from teimerr.request_id import REQUEST_ID_HEADER
+from support import LogCapture
+from teimerr.observability.logs import configure_logging
+from teimerr.observability.redaction import REMOVED_MESSAGE
+from teimerr.web.request_id import REQUEST_ID_HEADER
 
 
 def test_each_request_writes_one_access_line_with_its_id(

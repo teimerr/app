@@ -18,7 +18,7 @@ from sentry_sdk.transport import Transport
 from sentry_sdk.types import Event, Hint
 
 from teimerr import SERVER_VERSION
-from teimerr.redaction import REMOVED_MESSAGE, is_data_bearing
+from teimerr.observability.redaction import REMOVED_MESSAGE, is_data_bearing
 from teimerr.settings import Settings
 
 # Request headers that can't identify a user or carry a credential.

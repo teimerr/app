@@ -1,6 +1,6 @@
 """Tables, as SQLAlchemy models.
 
-The migrations in `teimerr.migrations` create the schema, including what the
+The migrations in `teimerr.db.migrations` create the schema, including what the
 models can't express: roles, grants and row-level security.
 test_models_match_migrations keeps the two in step, and test_schema checks
 the conventions on the migrated database:

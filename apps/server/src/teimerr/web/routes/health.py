@@ -13,9 +13,9 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
-from teimerr.api.deps import DatabaseDep
-from teimerr.db import Database
-from teimerr.errors import ApiError
+from teimerr.db.database import Database
+from teimerr.web.deps import DatabaseDep
+from teimerr.web.errors import ApiError
 
 READY_TIMEOUT_SECONDS = 3
 

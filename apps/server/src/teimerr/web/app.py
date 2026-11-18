@@ -5,11 +5,11 @@ from typing import Any, override
 from fastapi import FastAPI
 
 from teimerr import SERVER_VERSION
-from teimerr.api import health, server_info, v1
-from teimerr.db import Database, create_db_engine
-from teimerr.errors import PROBLEM_RESPONSES, install_error_handlers, use_problem_media_type
-from teimerr.request_context import RequestContextMiddleware
+from teimerr.db.database import Database, create_db_engine
 from teimerr.settings import Settings
+from teimerr.web.errors import PROBLEM_RESPONSES, install_error_handlers, use_problem_media_type
+from teimerr.web.request_context import RequestContextMiddleware
+from teimerr.web.routes import health, server_info, v1
 
 
 class _TeimerrApi(FastAPI):

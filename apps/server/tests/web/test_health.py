@@ -1,11 +1,10 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import UNREACHABLE_DATABASE_URL, LogCapture, make_settings
-from teimerr import db
-from teimerr.app import create_app
-from teimerr.errors import PROBLEM_MEDIA_TYPE
+from support import UNREACHABLE_DATABASE_URL, LogCapture, make_settings
 from teimerr.settings import Settings
+from teimerr.web.app import create_app
+from teimerr.web.errors import PROBLEM_MEDIA_TYPE
 
 
 def test_healthz_reports_ok(client: TestClient) -> None:
@@ -45,7 +44,7 @@ def test_readyz_says_to_migrate_when_the_roles_are_missing(
     settings: Settings, logs: LogCapture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # As on a fresh server where `teimerr migrate` never ran.
-    monkeypatch.setattr(db, "APP_ROLE", "teimerr_role_that_does_not_exist")
+    monkeypatch.setattr("teimerr.db.database.APP_ROLE", "teimerr_role_that_does_not_exist")
     with TestClient(create_app(settings)) as client:
         response = client.get("/readyz")
 

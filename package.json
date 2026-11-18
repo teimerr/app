@@ -12,7 +12,7 @@
     "test": "pnpm -r test",
     "e2e": "pnpm --filter @teimerr/app e2e",
     "e2e:coverage": "pnpm --filter @teimerr/app e2e:coverage",
-    "api:generate": "uv run python -m teimerr.openapi --output packages/api-client/openapi.json && pnpm --filter @teimerr/api-client generate"
+    "api:generate": "uv run python -m teimerr.web.openapi --output packages/api-client/openapi.json && pnpm --filter @teimerr/api-client generate"
   },
   "devDependencies": {
     "@eslint/compat": "^2.1.1",

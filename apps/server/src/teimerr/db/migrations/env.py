@@ -14,7 +14,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from teimerr.models import Base
+from teimerr.db.models import Base
 from teimerr.settings import Settings
 
 # Any constant; only `teimerr migrate` takes this lock.

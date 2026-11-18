@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from teimerr.db import Database
+from teimerr.db.database import Database
 from teimerr.settings import Settings
 
 

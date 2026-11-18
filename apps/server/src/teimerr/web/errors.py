@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 # Only the handler below may touch HTTPException; code raises ApiError.
 from starlette.exceptions import HTTPException  # noqa: TID251
 
-from teimerr.request_id import current_request_id
+from teimerr.web.request_id import current_request_id
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 

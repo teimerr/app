@@ -20,8 +20,8 @@ import structlog
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from teimerr.errors import problem_response
-from teimerr.request_id import REQUEST_ID_HEADER, request_id_bound
+from teimerr.web.errors import problem_response
+from teimerr.web.request_id import REQUEST_ID_HEADER, request_id_bound
 
 _REQUEST_ID_HEADER_KEY = REQUEST_ID_HEADER.lower().encode("latin-1")
 _VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")

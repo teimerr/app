@@ -61,17 +61,19 @@ select = [
 "sqlalchemy.orm.sessionmaker".msg = "Async only: use sqlalchemy.ext.asyncio.async_sessionmaker."
 "sqlalchemy.JSON".msg = "Use sqlalchemy.dialects.postgresql.JSONB; JSON columns are never used."
 "sqlalchemy.types.JSON".msg = "Use sqlalchemy.dialects.postgresql.JSONB; JSON columns are never used."
-"sqlalchemy.Enum".msg = "States are text with a CHECK constraint: map the Literal to Text() in teimerr.models.Base."
-"sqlalchemy.types.Enum".msg = "States are text with a CHECK constraint: map the Literal to Text() in teimerr.models.Base."
+"sqlalchemy.Enum".msg = "States are text with a CHECK constraint: map the Literal to Text() in teimerr.db.models.Base."
+"sqlalchemy.types.Enum".msg = "States are text with a CHECK constraint: map the Literal to Text() in teimerr.db.models.Base."
 "sqlalchemy.dialects.postgresql.ENUM".msg = "States are text with a CHECK constraint, never Postgres enum types."
 "requests".msg = "Use httpx2's AsyncClient."
 "httpx".msg = "Use httpx2, httpx's successor. Starlette's TestClient is typed against httpx2 and warns on httpx."
-"fastapi.HTTPException".msg = "Raise teimerr.errors.ApiError, so the response is a problem+json object (RFC 9457)."
-"fastapi.exceptions.HTTPException".msg = "Raise teimerr.errors.ApiError, so the response is a problem+json object (RFC 9457)."
-"starlette.exceptions.HTTPException".msg = "Raise teimerr.errors.ApiError, so the response is a problem+json object (RFC 9457)."
+"fastapi.HTTPException".msg = "Raise teimerr.web.errors.ApiError, so the response is a problem+json object (RFC 9457)."
+"fastapi.exceptions.HTTPException".msg = "Raise teimerr.web.errors.ApiError, so the response is a problem+json object (RFC 9457)."
+"starlette.exceptions.HTTPException".msg = "Raise teimerr.web.errors.ApiError, so the response is a problem+json object (RFC 9457)."
 
 [tool.pyright]
 include = ["apps/server/src", "apps/server/tests"]
+# Tests in every subfolder import support.py and factories.py, as under pytest.
+extraPaths = ["apps/server/tests"]
 pythonVersion = "3.14"
 typeCheckingMode = "strict"
 reportUnnecessaryTypeIgnoreComment = "error"
@@ -80,7 +82,11 @@ venv = ".venv"
 
 [tool.pytest.ini_options]
 testpaths = ["apps/server/tests"]
-addopts = ["--strict-markers", "--strict-config", "-ra"]
+# Test folders mirror the package (decision 0018). importlib mode lets two
+# folders hold test files of the same name; pythonpath makes support.py and
+# factories.py importable from every folder.
+pythonpath = ["apps/server/tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra", "--import-mode=importlib"]
 xfail_strict = true
 markers = ["db: needs the Postgres from compose.yaml (or TEST_DATABASE_URL)"]
 filterwarnings = ["error"]

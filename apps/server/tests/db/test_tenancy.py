@@ -26,8 +26,8 @@ from sqlalchemy import (
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from factories import ROW_FACTORIES, device_session, expo_token, new_user
-from teimerr.db import APP_ROLE, Database
-from teimerr.models import Base, DeviceSession, Invite, LoginProvider, PushDevice, User
+from teimerr.db.database import APP_ROLE, Database
+from teimerr.db.models import Base, DeviceSession, Invite, LoginProvider, PushDevice, User
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
 

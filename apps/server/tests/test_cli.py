@@ -10,7 +10,7 @@ import time
 import httpx2
 import pytest
 
-from conftest import create_database, drop_database
+from support import create_database, drop_database
 
 STARTUP_TIMEOUT_SECONDS = 20
 
@@ -56,7 +56,7 @@ def test_web_serves_the_api_and_logs_only_json(database_url: str) -> None:
     lines = [json.loads(line) for line in stderr.splitlines() if line]
     events = {(line["logger"], line["event"].split(" on ")[0]) for line in lines}
     assert ("uvicorn.error", "Uvicorn running") in events
-    assert ("teimerr.request_context", "request") in events
+    assert ("teimerr.web.request_context", "request") in events
 
 
 def _migrate(url: str) -> tuple[int, list[str]]:

@@ -1,14 +1,14 @@
 """Schema migrations with Alembic. `teimerr migrate` runs `upgrade("head")`.
 
 Migrations run as the login in DATABASE_URL, which owns the schema. They live
-in the package (`teimerr/migrations/versions/`), so the image carries them.
+in the package (`teimerr/db/migrations/versions/`), so the image carries them.
 """
 
 from alembic import command
 from alembic.config import Config
 from sqlalchemy.engine import URL
 
-SCRIPT_LOCATION = "teimerr:migrations"
+SCRIPT_LOCATION = "teimerr.db:migrations"
 
 
 def alembic_config(database_url: URL) -> Config:

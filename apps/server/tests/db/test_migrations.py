@@ -16,10 +16,10 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from conftest import create_database, drop_database, make_settings
-from teimerr.db import APP_ROLE, SYSTEM_ROLE, Database, create_db_engine
-from teimerr.migrate import alembic_config, downgrade, upgrade
-from teimerr.models import Base, Task, User
+from support import create_database, drop_database, make_settings
+from teimerr.db.database import APP_ROLE, SYSTEM_ROLE, Database, create_db_engine
+from teimerr.db.migrate import alembic_config, downgrade, upgrade
+from teimerr.db.models import Base, Task, User
 
 pytestmark = pytest.mark.db
 
@@ -77,7 +77,7 @@ async def test_the_models_match_the_migrations(migrated_database_url: str) -> No
     finally:
         await engine.dispose()
 
-    assert diff == [], "teimerr.models and the migrations disagree; change both"
+    assert diff == [], "teimerr.db.models and the migrations disagree; change both"
 
 
 @pytest.fixture

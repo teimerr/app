@@ -41,3 +41,4 @@ Name the file `NNNN-short-kebab-title.md` and keep it to roughly 10 to 30 lines.
 - [0015. Login providers are set in the UI, not in the environment](0015-login-providers-in-the-ui.md)
 - [0016. App crash reports go to whoever runs the server](0016-app-crash-reports-go-to-the-servers-operator.md)
 - [0017. One database login, two runtime roles, and policies for both](0017-database-roles-and-row-level-security.md)
+- [0018. Server packages by layer, with a test for the imports](0018-server-packages-by-layer.md)

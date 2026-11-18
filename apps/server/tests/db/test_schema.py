@@ -9,7 +9,7 @@ from collections.abc import Generator
 import psycopg
 import pytest
 
-from teimerr.db import APP_ROLE, SYSTEM_ROLE
+from teimerr.db.database import APP_ROLE, SYSTEM_ROLE
 
 pytestmark = pytest.mark.db
 

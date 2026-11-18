@@ -8,7 +8,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from teimerr import SERVER_VERSION
-from teimerr.api.deps import SettingsDep
+from teimerr.web.deps import SettingsDep
 
 API_VERSIONS = ["v1"]
 # Raise when this server stops working with older apps. While the API only

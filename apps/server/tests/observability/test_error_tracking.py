@@ -10,10 +10,10 @@ from fastapi.testclient import TestClient
 from sentry_sdk.envelope import Envelope
 from sentry_sdk.transport import Transport
 
-from conftest import make_settings
-from teimerr.error_tracking import init_error_tracking
-from teimerr.redaction import REMOVED_MESSAGE
-from teimerr.request_id import REQUEST_ID_HEADER
+from support import make_settings
+from teimerr.observability.error_tracking import init_error_tracking
+from teimerr.observability.redaction import REMOVED_MESSAGE
+from teimerr.web.request_id import REQUEST_ID_HEADER
 
 TEST_DSN = "https://public@sentry.example/1"
 

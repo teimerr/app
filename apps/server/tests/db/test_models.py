@@ -11,8 +11,8 @@ import pytest
 from sqlalchemy import inspect
 
 from factories import ROW_FACTORIES
-from teimerr.db import Database
-from teimerr.models import Base, LoginProvider, Task
+from teimerr.db.database import Database
+from teimerr.db.models import Base, LoginProvider, Task
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
 
@@ -33,7 +33,7 @@ def test_nullable_columns_default_to_null() -> None:
         if column.nullable and column.default is None and column.server_default is None
     ]
 
-    assert missing == [], f"Declare these with _nullable() in teimerr.models: {missing}"
+    assert missing == [], f"Declare these with _nullable() in teimerr.db.models: {missing}"
 
 
 @pytest.mark.parametrize("table", sorted(ROW_FACTORIES))

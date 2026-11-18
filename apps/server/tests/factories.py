@@ -4,8 +4,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4, uuid7
 
-from teimerr.db import Database
-from teimerr.models import (
+from teimerr.db.database import Database
+from teimerr.db.models import (
     AuthIdentity,
     Base,
     DeviceSession,

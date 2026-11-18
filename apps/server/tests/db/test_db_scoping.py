@@ -16,15 +16,16 @@ from sqlalchemy import func, insert, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
-from conftest import make_settings
-from teimerr.db import APP_ROLE, SYSTEM_ROLE, Database, create_db_engine
-from teimerr.models import Task, User
+import teimerr
+from support import make_settings
+from teimerr.db.database import APP_ROLE, SYSTEM_ROLE, Database, create_db_engine
+from teimerr.db.models import Task, User
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
 
-SOURCE = Path(__file__).parents[1] / "src" / "teimerr"
+SOURCE = Path(teimerr.__file__).parent
 # Only these may switch roles or set app.user_id.
-SCOPE_OWNERS = {SOURCE / "db.py", SOURCE / "migrations"}
+SCOPE_OWNERS = {SOURCE / "db" / "database.py", SOURCE / "db" / "migrations"}
 # Matched across line breaks, so a statement split over lines is caught too. A
 # tripwire for mistakes, not a security boundary (decision 0017).
 _SCOPE_SQL = re.compile(

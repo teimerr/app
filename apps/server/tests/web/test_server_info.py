@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
-from conftest import make_settings
-from teimerr.app import create_app
+from support import make_settings
+from teimerr.web.app import create_app
 
 
 def test_server_info_describes_the_server(client: TestClient) -> None:

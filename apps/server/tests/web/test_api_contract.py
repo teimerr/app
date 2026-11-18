@@ -5,8 +5,8 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 
-from conftest import error_routes
-from teimerr.errors import PROBLEM_MEDIA_TYPE
+from support import error_routes
+from teimerr.web.errors import PROBLEM_MEDIA_TYPE
 
 # CLAUDE.md, "Multi-user rules": everything else lives under /api/v1.
 UNVERSIONED_PATHS = {"/healthz", "/readyz", "/api/server-info"}
@@ -25,7 +25,7 @@ def test_app_endpoints_live_under_api_v1(app: FastAPI) -> None:
 
     assert outside <= UNVERSIONED_PATHS, (
         f"{sorted(outside - UNVERSIONED_PATHS)} sit outside /api/v1. Add app-facing "
-        "endpoints to teimerr.api.v1.router; old and new apps depend on the version prefix."
+        "endpoints to teimerr.web.routes.v1.router; old and new apps depend on the version prefix."
     )
 
 

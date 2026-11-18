@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from teimerr.app import create_app
+from teimerr.web.app import create_app
 
 
 def render_spec() -> str:

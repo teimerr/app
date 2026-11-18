@@ -10,11 +10,11 @@ import sys
 import uvicorn
 from pydantic import ValidationError
 
-from teimerr.app import create_app
-from teimerr.error_tracking import init_error_tracking
-from teimerr.logs import configure_logging
-from teimerr.migrate import upgrade
+from teimerr.db.migrate import upgrade
+from teimerr.observability.error_tracking import init_error_tracking
+from teimerr.observability.logs import configure_logging
 from teimerr.settings import Settings
+from teimerr.web.app import create_app
 
 # Settings are invalid or missing: the same exit code argparse uses for bad usage.
 EXIT_BAD_SETTINGS = 2

@@ -5,7 +5,7 @@ Code logs with `structlog.stdlib.get_logger(__name__)` and key-value pairs
 uvicorn go through the same formatter. Every line carries the bound context:
 `request_id` during a request, and `user_id` once login exists (0.4).
 Tracebacks leave out the messages of libraries that quote user data
-(teimerr.redaction).
+(teimerr.observability.redaction).
 """
 
 import logging
@@ -15,7 +15,7 @@ from typing import Literal, TextIO
 import structlog
 from structlog.typing import ExcInfo, Processor
 
-from teimerr.redaction import format_exception_redacted
+from teimerr.observability.redaction import format_exception_redacted
 
 _URL_LOGGING_CLIENTS = ("httpx2", "httpcore", "urllib3")
 

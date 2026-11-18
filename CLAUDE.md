@@ -33,12 +33,14 @@ Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:
 
 | Path | What |
 | --- | --- |
-| `apps/server/` | Python: FastAPI web + worker (uv). Package `teimerr` in `src/`. |
+| `apps/server/` | Python: FastAPI web + worker (uv). Package `teimerr` in `src/`: `db/`, `web/`, `observability/`; `tests/` mirrors it. |
 | `apps/app/` | Expo app. Screens in `src/app/` (Expo Router), Playwright specs in `e2e/`. |
 | `packages/core/` | Pure TypeScript shared by the app: time, formatting, server address. |
 | `packages/api-client/` | Generated from the server's OpenAPI spec. Never edit by hand. |
 | `deploy/compose/` | Self-host Docker Compose. |
 | `evals/` | Eval runner and synthetic fixtures. |
+
+Inside `teimerr`, each part imports only the parts below it: `settings`, then `observability` and `db`, then `web`, then `cli`. Only `web` imports FastAPI or Starlette, so the logic that the API and the jobs share stays free of HTTP. A new top-level package needs an entry in `MAY_IMPORT` first (decision 0018). [test_layering] Helpers that tests import live in `tests/support.py`, and fixtures live in `conftest.py`.
 
 ## Multi-user rules
 
@@ -52,17 +54,17 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 - Async all the way: no sync SQLAlchemy sessions or engines, no blocking calls in async code. [ruff TID251, ASYNC]
 - Postgres: JSONB never JSON, `timestamptz`, text never `varchar`, state columns are text with a CHECK constraint, keys from `uuidv7()`. [test_schema; ruff TID251 for `JSON` and `Enum`]
 - Rows come back whole from a write: models keep `Base`'s `eager_defaults`, and nullable columns are declared with `_nullable()`. Sessions close with their block, so a value left to load later can't be read. [test_models]
-- Migrations are hand-written SQL in `apps/server/src/teimerr/migrations/versions/`; start one with `uv run alembic -c apps/server/alembic.ini revision --rev-id 0002 -m "…"`. A table's row-level security and grants go into the migration that creates it. Change `teimerr.models` with it. [test_migrations: models match, every revision downgrades]
+- Migrations are hand-written SQL in `apps/server/src/teimerr/db/migrations/versions/`; start one with `uv run alembic -c apps/server/alembic.ini revision --rev-id 0002 -m "…"`. A table's row-level security and grants go into the migration that creates it. Change `teimerr.db.models` with it. [test_migrations: models match, every revision downgrades]
 - Routers stay thin. Logic lives in services that the API and the jobs both call.
 - App-facing endpoints live under `/api/v1`. The only routes outside it are `GET /api/server-info`, which tells an app what a server supports, and the health checks `/healthz` and `/readyz`, which deployments depend on. The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [test_api_contract; CI: oasdiff breaking-change check, generated client up to date]
-- Every error response is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.errors.ApiError`, never `HTTPException`. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]
+- Every error response is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.web.errors.ApiError`, never `HTTPException`. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]
 - The app talks to whichever server the user chose. No hard-coded Teimerr hostnames [ESLint]; features come from `GET /api/server-info`.
 - Code that ships to phones (`apps/app/src`, `packages/*/src`) can't assume web or Node globals behave the same on React Native. [ESLint: no global `URL`]
 
 ## Logs and error reports
 
 - Log with `structlog.stdlib.get_logger(__name__)` and key-value pairs: `log.info("task_created", task_id=task.id)`. Every line carries `request_id` during a request.
-- Logs and exception messages hold IDs, not content: no task titles, email text, tokens or query strings. Logs and error reports replace the messages of libraries that quote rows or input (`teimerr.redaction`), and error reports drop request data and local variables [test_request_context, test_error_tracking]. The messages of our own exceptions are kept, so they must not contain content either.
+- Logs and exception messages hold IDs, not content: no task titles, email text, tokens or query strings. Logs and error reports replace the messages of libraries that quote rows or input (`teimerr.observability.redaction`), and error reports drop request data and local variables [test_request_context, test_error_tracking]. The messages of our own exceptions are kept, so they must not contain content either.
 
 ## Tests
 

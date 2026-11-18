@@ -3,8 +3,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from teimerr.errors import PROBLEM_MEDIA_TYPE, ApiError
-from teimerr.request_id import REQUEST_ID_HEADER
+from teimerr.web.errors import PROBLEM_MEDIA_TYPE, ApiError
+from teimerr.web.request_id import REQUEST_ID_HEADER
 
 
 def test_unknown_path_is_a_404_problem(client: TestClient) -> None:
