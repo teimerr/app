@@ -2,7 +2,8 @@ import io
 import json
 import logging
 import os
-from collections.abc import Generator
+import uuid
+from collections.abc import AsyncGenerator, Generator
 from typing import Any
 
 import psycopg
@@ -11,13 +12,17 @@ import structlog
 from fastapi import APIRouter, FastAPI
 from fastapi.responses import HTMLResponse
 from fastapi.testclient import TestClient
+from psycopg import sql
 from pydantic import BaseModel
 from sqlalchemy import text
+from sqlalchemy.engine import URL, make_url
 
-from teimerr.api.deps import EngineDep
+from teimerr.api.deps import DatabaseDep
 from teimerr.app import create_app
+from teimerr.db import Database, create_db_engine
 from teimerr.errors import ApiError
 from teimerr.logs import configure_logging
+from teimerr.migrate import upgrade
 from teimerr.settings import Settings
 
 DEFAULT_TEST_DATABASE_URL = "postgresql://teimerr:teimerr@localhost:5432/teimerr"
@@ -44,6 +49,46 @@ def database_url() -> str:
     return url
 
 
+def create_database(server_url: str) -> str:
+    """An empty database on the test server, named so leftovers are easy to spot."""
+    name = f"teimerr_test_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(server_url, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    return make_url(server_url).set(database=name).render_as_string(hide_password=False)
+
+
+def drop_database(server_url: str, url: str) -> None:
+    name = make_url(url).database
+    with psycopg.connect(server_url, autocommit=True) as conn:
+        conn.execute(
+            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(str(name)))
+        )
+
+
+def sqlalchemy_url(url: str) -> URL:
+    return make_url(url).set(drivername="postgresql+psycopg")
+
+
+@pytest.fixture(scope="session")
+def migrated_database_url(database_url: str) -> Generator[str]:
+    """A database of its own for this test run, at the latest migration."""
+    url = create_database(database_url)
+    try:
+        upgrade(sqlalchemy_url(url))
+        yield url
+    finally:
+        drop_database(database_url, url)
+
+
+@pytest.fixture
+async def database(migrated_database_url: str) -> AsyncGenerator[Database]:
+    db = Database(create_db_engine(make_settings(migrated_database_url)))
+    try:
+        yield db
+    finally:
+        await db.dispose()
+
+
 @pytest.fixture(autouse=True)
 def _no_settings_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     """A developer's exported SENTRY_DSN or LOG_LEVEL must not change test results."""
@@ -56,8 +101,8 @@ def make_settings(database_url: str, **overrides: Any) -> Settings:
 
 
 @pytest.fixture
-def settings(database_url: str) -> Settings:
-    return make_settings(database_url)
+def settings(migrated_database_url: str) -> Settings:
+    return make_settings(migrated_database_url)
 
 
 @pytest.fixture
@@ -157,9 +202,9 @@ class Person(BaseModel):
 
 
 @error_routes.post("/database-crash")
-async def database_crash(person: Person, engine: EngineDep) -> None:
+async def database_crash(person: Person, database: DatabaseDep) -> None:
     """A real unique violation, whose message quotes the submitted email."""
-    async with engine.connect() as connection:
+    async with database.engine.connect() as connection:
         await connection.execute(text("CREATE TEMP TABLE people (email text PRIMARY KEY)"))
         for _ in range(2):
             await connection.execute(

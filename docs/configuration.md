@@ -17,10 +17,20 @@ An empty value counts as unset, so `SENTRY_DSN=` in an `.env` file switches erro
 
 ```sh
 docker compose up -d --wait db
-DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr LOG_FORMAT=console uv run teimerr web
+export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr
+uv run teimerr migrate
+LOG_FORMAT=console uv run teimerr web
 ```
 
-`teimerr web` listens on `127.0.0.1:8000`. Inside a container, pass `--host 0.0.0.0`.
+`teimerr migrate` brings the database schema up to date. Run it after every upgrade, before `web` starts; running it again changes nothing. `teimerr web` listens on `127.0.0.1:8000`. Inside a container, pass `--host 0.0.0.0`.
+
+## Database
+
+Teimerr needs Postgres 18 or newer with the pgvector extension, for example the `pgvector/pgvector:pg18` image.
+
+- **A direct connection.** Point `DATABASE_URL` at Postgres itself, not at a connection pooler. Every connection starts with a role set in its startup options, which a pooler may drop or share between clients, and live updates (0.5) hold `LISTEN` connections.
+- **The login in `DATABASE_URL` owns the schema.** It should own the database. The first `teimerr migrate` installs `vector` and creates two roles without login, `teimerr_app` and `teimerr_system`, which the server switches to while it works (decision 0017). That needs a superuser, or a login with `CREATEROLE` on a server where pgvector is already installed, which is what managed Postgres providers usually give their admin user.
+- **Roles belong to the whole Postgres server**, not to one database, so several Teimerr databases on one server share them. If another login created them, the migration stops and prints the `GRANT` for a superuser to run.
 
 ## Error reports
 

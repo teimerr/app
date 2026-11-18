@@ -3,8 +3,8 @@
 from typing import Annotated
 
 from fastapi import Depends, Request
-from sqlalchemy.ext.asyncio import AsyncEngine
 
+from teimerr.db import Database
 from teimerr.settings import Settings
 
 
@@ -15,12 +15,12 @@ def get_settings(request: Request) -> Settings:
     return settings
 
 
-def get_engine(request: Request) -> AsyncEngine:
-    engine = request.app.state.engine
-    if not isinstance(engine, AsyncEngine):
-        raise TypeError("The app's lifespan sets app.state.engine; is the app started?")
-    return engine
+def get_database(request: Request) -> Database:
+    database = request.app.state.database
+    if not isinstance(database, Database):
+        raise TypeError("The app's lifespan sets app.state.database; is the app started?")
+    return database
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
-EngineDep = Annotated[AsyncEngine, Depends(get_engine)]
+DatabaseDep = Annotated[Database, Depends(get_database)]

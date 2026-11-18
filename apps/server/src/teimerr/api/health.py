@@ -12,8 +12,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
-from teimerr.api.deps import EngineDep
-from teimerr.db import ping
+from teimerr.api.deps import DatabaseDep
 from teimerr.errors import ApiError
 
 READY_TIMEOUT_SECONDS = 3
@@ -32,10 +31,10 @@ async def healthz() -> Health:
 
 
 @router.get("/readyz")
-async def readyz(engine: EngineDep) -> Health:
+async def readyz(database: DatabaseDep) -> Health:
     try:
         async with asyncio.timeout(READY_TIMEOUT_SECONDS):
-            await ping(engine)
+            await database.ping()
     except (TimeoutError, OSError, SQLAlchemyError) as error:
         log.warning("database_unreachable", error=str(error) or type(error).__name__)
         raise ApiError(503, "The database is unreachable.") from error
