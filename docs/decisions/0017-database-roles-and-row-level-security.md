@@ -11,9 +11,9 @@ The plan gives the database three roles: an owner that runs migrations, `app` fo
 
 - **One login.** The login in `DATABASE_URL` owns the schema and runs `teimerr migrate`. The first migration creates `teimerr_app` and `teimerr_system` as roles without login and grants them to that login with `SET`, not `INHERIT`.
 - **Connections start as `teimerr_app` with no user.** The runtime engine sets `role=teimerr_app` in each connection's startup options. A query outside a scoped session sees no rows and can't write any.
-- **Sessions set their scope on every transaction.** `Database.user_session()` runs `SET LOCAL ROLE teimerr_app` and sets `app.user_id`; `Database.system_session()` runs `SET LOCAL ROLE teimerr_system`. Both happen in an `after_begin` hook, so a commit inside the block keeps the scope, and both end with the transaction.
+- **Sessions set their scope on every transaction.** `Database.user_session()` sets `role` to `teimerr_app` and `app.user_id` to the user, `Database.system_session()` sets `role` to `teimerr_system`, both with `set_config(…, true)` in one statement. It runs in an `after_begin` hook, so a commit inside the block keeps the scope, and it ends with the transaction.
 - **`teimerr_system` reaches rows through policies, not `BYPASSRLS`.** Every table has a `USING (true)` policy for it. That works on managed Postgres, and a new table without policies stays closed to it too.
-- **Privileges are narrow.** `teimerr_app` can't write identities, logins or sessions, or change a user's role or email; those writes go through the login flow as `teimerr_system`.
+- **Privileges are narrow.** `teimerr_app` can't write identities, logins or sessions, or change a user's role or email; those writes go through the login flow as `teimerr_system`. Where a grant is still too wide, a restrictive policy narrows it: a user may revoke a session but never restore one. Each user table has exactly one permissive policy for `teimerr_app`.
 
 ## Consequences
 

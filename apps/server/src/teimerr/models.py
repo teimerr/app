@@ -27,6 +27,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    null,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -51,6 +52,10 @@ type TaskStatus = Literal["open", "done"]
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
+    # Load server-generated values (keys, created_at, updated_at) with RETURNING
+    # when a row is written. A session closes with its block, so a value left
+    # to load later could never be read.
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy reads this class attribute
     type_annotation_map = {  # noqa: RUF012 - SQLAlchemy reads this class attribute
         str: Text(),
         bytes: LargeBinary(),
@@ -71,6 +76,12 @@ def _one_of(column: str, values: tuple[str, ...]) -> CheckConstraint:
     return CheckConstraint(f"{column} IN ({allowed})", name=column)
 
 
+def _nullable(*args: Any) -> Any:
+    """A nullable column. Without a value, the ORM writes NULL itself, so the
+    attribute is loaded after the write instead of left to load later."""
+    return mapped_column(*args, default=null())
+
+
 Id = Annotated[UUID, mapped_column(primary_key=True, server_default=text("uuidv7()"))]
 UserId = Annotated[UUID, mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)]
 CreatedAt = Annotated[datetime, mapped_column(server_default=func.now())]
@@ -82,7 +93,7 @@ class User(Base):
 
     id: Mapped[Id]
     email: Mapped[str]
-    display_name: Mapped[str | None]
+    display_name: Mapped[str | None] = _nullable()
     role: Mapped[UserRole] = mapped_column(server_default="member")
     created_at: Mapped[CreatedAt]
 
@@ -112,7 +123,7 @@ class AuthIdentity(Base):
     provider: Mapped[IdentityProvider]
     issuer: Mapped[str]
     subject: Mapped[str]
-    email: Mapped[str | None]
+    email: Mapped[str | None] = _nullable()
     created_at: Mapped[CreatedAt]
 
 
@@ -128,12 +139,12 @@ class LoginProvider(Base):
 
     id: Mapped[Id]
     kind: Mapped[LoginKind]
-    issuer: Mapped[str | None]
+    issuer: Mapped[str | None] = _nullable()
     client_id: Mapped[str]
     client_secret_ct: Mapped[bytes]
     key_version: Mapped[int]
-    updated_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_by: Mapped[UUID | None] = _nullable(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
 class Invite(Base):
@@ -147,11 +158,11 @@ class Invite(Base):
 
     id: Mapped[Id]
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    email: Mapped[str | None]
+    email: Mapped[str | None] = _nullable()
     code_hash: Mapped[bytes]
     expires_at: Mapped[datetime]
-    used_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    used_at: Mapped[datetime | None]
+    used_by: Mapped[UUID | None] = _nullable(ForeignKey("users.id", ondelete="CASCADE"))
+    used_at: Mapped[datetime | None] = _nullable()
     created_at: Mapped[CreatedAt]
 
 
@@ -167,12 +178,12 @@ class DeviceSession(Base):
     id: Mapped[Id]
     user_id: Mapped[UserId]
     client: Mapped[Client]
-    device_name: Mapped[str | None]
+    device_name: Mapped[str | None] = _nullable()
     refresh_hash: Mapped[bytes]
     family_id: Mapped[UUID]
     expires_at: Mapped[datetime]
     last_used_at: Mapped[datetime] = mapped_column(server_default=func.now())
-    revoked_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None] = _nullable()
     created_at: Mapped[CreatedAt]
 
 

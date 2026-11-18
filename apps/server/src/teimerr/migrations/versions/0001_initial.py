@@ -230,6 +230,12 @@ _SECURITY = [
         "invites", app_using=_IS_ADMIN, app_check=f"{_IS_ADMIN} AND created_by = app_user_id()"
     ),
     *_row_level_security("device_sessions", app_using=_OWN_ROWS),
+    # A user may revoke their sessions but never bring one back. Restrictive
+    # policies are AND'ed with the permissive one, so they only narrow it.
+    """
+    CREATE POLICY app_revoke_only ON device_sessions AS RESTRICTIVE FOR UPDATE TO teimerr_app
+        USING (true) WITH CHECK (revoked_at IS NOT NULL)
+    """,
     *_row_level_security("push_devices", app_using=_OWN_ROWS),
     *_row_level_security("tasks", app_using=_OWN_ROWS),
     # teimerr_app: what one user's requests and jobs need, and no more. Logins,

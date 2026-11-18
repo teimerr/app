@@ -11,12 +11,12 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from psycopg import sql
 from sqlalchemy import Connection, delete, func, select
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from conftest import create_database, drop_database, make_settings, sqlalchemy_url
+from conftest import create_database, drop_database, make_settings
 from teimerr.db import APP_ROLE, SYSTEM_ROLE, Database, create_db_engine
 from teimerr.migrate import alembic_config, downgrade, upgrade
 from teimerr.models import Base, Task, User
@@ -42,7 +42,7 @@ def _tables(url: str) -> list[str]:
 
 
 def test_every_revision_upgrades_downgrades_and_upgrades_again(empty_database: str) -> None:
-    url = sqlalchemy_url(empty_database)
+    url = _url(empty_database)
     script = ScriptDirectory.from_config(alembic_config(url))
     revisions = [revision.revision for revision in reversed(list(script.walk_revisions()))]
 
@@ -56,7 +56,7 @@ def test_every_revision_upgrades_downgrades_and_upgrades_again(empty_database: s
 
 
 def test_downgrading_everything_leaves_an_empty_schema(empty_database: str) -> None:
-    url = sqlalchemy_url(empty_database)
+    url = _url(empty_database)
     upgrade(url)
     downgrade(url, "base")
 
@@ -65,7 +65,7 @@ def test_downgrading_everything_leaves_an_empty_schema(empty_database: str) -> N
 
 @pytest.mark.anyio
 async def test_the_models_match_the_migrations(migrated_database_url: str) -> None:
-    engine = create_async_engine(sqlalchemy_url(migrated_database_url), poolclass=NullPool)
+    engine = create_async_engine(_url(migrated_database_url), poolclass=NullPool)
 
     def differences(connection: Connection) -> list[object]:
         context = MigrationContext.configure(connection, opts={"compare_type": True})
@@ -125,7 +125,7 @@ def test_a_login_that_cannot_use_the_roles_is_told_how_to_fix_it(
     # Someone else created the roles, so this login can't grant them to itself.
 
     with pytest.raises(DBAPIError) as raised:
-        upgrade(sqlalchemy_url(login))
+        upgrade(_url(login))
 
     error = raised.value.orig
     assert isinstance(error, psycopg.errors.RaiseException)
@@ -150,7 +150,7 @@ async def test_a_login_that_is_not_a_superuser_can_migrate_and_run(
             )
 
     # Alembic runs its own event loop, so not on this test's.
-    await anyio.to_thread.run_sync(upgrade, sqlalchemy_url(login))
+    await anyio.to_thread.run_sync(upgrade, _url(login))
 
     # Row-level security is forced on the owner too, so this checks that
     # cascades and the scoped sessions work when the owner isn't a superuser.
@@ -168,3 +168,7 @@ async def test_a_login_that_is_not_a_superuser_can_migrate_and_run(
             assert await session.scalar(select(func.count()).select_from(Task)) == 0
     finally:
         await database.dispose()
+
+
+def _url(url: str) -> URL:
+    return make_settings(url).sqlalchemy_url

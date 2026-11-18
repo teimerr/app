@@ -4,7 +4,7 @@ Every table with a user_id column gets the same checks through ROW_FACTORIES,
 and test_every_user_table_has_a_row_factory makes a new table join them.
 """
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4, uuid7
@@ -25,60 +25,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from factories import ROW_FACTORIES, device_session, expo_token, new_user
 from teimerr.db import APP_ROLE, Database
-from teimerr.models import (
-    AuthIdentity,
-    Base,
-    DeviceSession,
-    Invite,
-    LoginProvider,
-    PushDevice,
-    Task,
-    User,
-    UserSettings,
-)
+from teimerr.models import Base, DeviceSession, Invite, LoginProvider, PushDevice, User
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
-
-
-def _device_session(user_id: UUID) -> DeviceSession:
-    return DeviceSession(
-        id=uuid7(),
-        user_id=user_id,
-        client="ios",
-        refresh_hash=uuid4().bytes,
-        family_id=uuid7(),
-        expires_at=datetime.now(UTC) + timedelta(days=30),
-    )
-
-
-def _expo_token() -> str:
-    return f"ExponentPushToken[{uuid4().hex}]"
-
-
-def _push_device(user_id: UUID) -> list[Base]:
-    session = _device_session(user_id)
-    device = PushDevice(
-        user_id=user_id, session_id=session.id, platform="ios", expo_token=_expo_token()
-    )
-    return [session, device]
-
-
-# The rows to add for one user; the last is a row of the table under test.
-ROW_FACTORIES: dict[str, Callable[[UUID], list[Base]]] = {
-    "user_settings": lambda user_id: [UserSettings(user_id=user_id)],
-    "auth_identities": lambda user_id: [
-        AuthIdentity(
-            user_id=user_id,
-            provider="google",
-            issuer="https://accounts.google.com",
-            subject=uuid4().hex,
-        )
-    ],
-    "device_sessions": lambda user_id: [_device_session(user_id)],
-    "push_devices": _push_device,
-    "tasks": lambda user_id: [Task(user_id=user_id, title="Water the plants")],
-}
 
 
 @contextmanager
@@ -87,14 +38,6 @@ def _denied() -> Generator[None]:
     with pytest.raises(DBAPIError) as raised:
         yield
     assert isinstance(raised.value.orig, psycopg.errors.InsufficientPrivilege), raised.value.orig
-
-
-async def _new_user(database: Database, role: str = "member") -> UUID:
-    async with database.system_session() as session:
-        user = User(email=f"{uuid4().hex}@example.com", role=role)
-        session.add(user)
-        await session.flush()
-        return user.id
 
 
 async def _add_row(database: Database, table: str, user_id: UUID) -> ColumnElement[bool]:
@@ -140,16 +83,6 @@ async def _updatable_column(database: Database, table: str) -> str | None:
         if await _app_may(database, "UPDATE", table, column.name):
             return column.name
     return None
-
-
-@pytest.fixture
-async def alice(database: Database) -> UUID:
-    return await _new_user(database)
-
-
-@pytest.fixture
-async def bob(database: Database) -> UUID:
-    return await _new_user(database)
 
 
 @pytest.fixture(params=sorted(ROW_FACTORIES))
@@ -326,7 +259,7 @@ def _invite(created_by: UUID) -> Invite:
 
 
 async def test_members_cannot_see_or_create_invites(database: Database, bob: UUID) -> None:
-    admin = await _new_user(database, role="admin")
+    admin = await new_user(database, role="admin")
     async with database.user_session(admin) as session:
         session.add(_invite(admin))
 
@@ -338,7 +271,7 @@ async def test_members_cannot_see_or_create_invites(database: Database, bob: UUI
 
 
 async def test_admins_share_invites_but_create_only_their_own(database: Database) -> None:
-    first, second = await _new_user(database, "admin"), await _new_user(database, "admin")
+    first, second = await new_user(database, "admin"), await new_user(database, "admin")
     async with database.user_session(first) as session:
         invite = _invite(first)
         session.add(invite)
@@ -358,7 +291,7 @@ async def test_admins_share_invites_but_create_only_their_own(database: Database
 async def test_a_row_cannot_point_at_another_users_row(
     database: Database, alice: UUID, bob: UUID
 ) -> None:
-    alices_session = _device_session(alice)
+    alices_session = device_session(alice)
     async with database.system_session() as session:
         session.add(alices_session)
 
@@ -370,6 +303,32 @@ async def test_a_row_cannot_point_at_another_users_row(
                     user_id=bob,
                     session_id=alices_session.id,
                     platform="ios",
-                    expo_token=_expo_token(),
+                    expo_token=expo_token(),
                 )
             )
+
+
+async def test_a_user_can_revoke_a_session_but_not_restore_it(
+    database: Database, alice: UUID
+) -> None:
+    session_row = device_session(alice)
+    async with database.system_session() as session:
+        session.add(session_row)
+    revoked = DeviceSession.revoked_at
+
+    async with database.user_session(alice) as session:
+        await session.execute(
+            update(DeviceSession)
+            .where(DeviceSession.id == session_row.id)
+            .values({revoked: func.now()})
+        )
+    with _denied():
+        async with database.user_session(alice) as session:
+            await session.execute(
+                update(DeviceSession)
+                .where(DeviceSession.id == session_row.id)
+                .values({revoked: None})
+            )
+
+    async with database.system_session() as session:
+        assert await session.scalar(select(revoked).where(DeviceSession.id == session_row.id))

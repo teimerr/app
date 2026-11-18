@@ -1,7 +1,8 @@
 """Health checks for deployments, outside the versioned API.
 
 /healthz says the process is up. /readyz also needs the database, so a load
-balancer can hold traffic back while Postgres is unreachable.
+balancer can hold traffic back while Postgres is unreachable or `teimerr
+migrate` hasn't run yet.
 """
 
 import asyncio
@@ -13,6 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
 from teimerr.api.deps import DatabaseDep
+from teimerr.db import Database
 from teimerr.errors import ApiError
 
 READY_TIMEOUT_SECONDS = 3
@@ -36,6 +38,19 @@ async def readyz(database: DatabaseDep) -> Health:
         async with asyncio.timeout(READY_TIMEOUT_SECONDS):
             await database.ping()
     except (TimeoutError, OSError, SQLAlchemyError) as error:
+        if await _roles_missing(database):
+            log.error("database_not_migrated", hint="run `teimerr migrate`")
+            raise ApiError(503, "The database isn't set up yet: run `teimerr migrate`.") from error
         log.warning("database_unreachable", error=str(error) or type(error).__name__)
         raise ApiError(503, "The database is unreachable.") from error
     return Health(status="ok")
+
+
+async def _roles_missing(database: Database) -> bool:
+    # Postgres reports a missing startup role only as a localized message, so
+    # ask it directly. Any failure here means the database really is unreachable.
+    try:
+        async with asyncio.timeout(READY_TIMEOUT_SECONDS):
+            return await database.roles_missing()
+    except TimeoutError, OSError, SQLAlchemyError:
+        return False

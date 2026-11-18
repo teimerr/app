@@ -15,8 +15,9 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.engine import URL, make_url
+from sqlalchemy.engine import make_url
 
+from factories import new_user
 from teimerr.api.deps import DatabaseDep
 from teimerr.app import create_app
 from teimerr.db import Database, create_db_engine
@@ -65,16 +66,12 @@ def drop_database(server_url: str, url: str) -> None:
         )
 
 
-def sqlalchemy_url(url: str) -> URL:
-    return make_url(url).set(drivername="postgresql+psycopg")
-
-
 @pytest.fixture(scope="session")
 def migrated_database_url(database_url: str) -> Generator[str]:
     """A database of its own for this test run, at the latest migration."""
     url = create_database(database_url)
     try:
-        upgrade(sqlalchemy_url(url))
+        upgrade(make_settings(url).sqlalchemy_url)
         yield url
     finally:
         drop_database(database_url, url)
@@ -89,10 +86,20 @@ async def database(migrated_database_url: str) -> AsyncGenerator[Database]:
         await db.dispose()
 
 
+@pytest.fixture
+async def alice(database: Database) -> uuid.UUID:
+    return await new_user(database)
+
+
+@pytest.fixture
+async def bob(database: Database) -> uuid.UUID:
+    return await new_user(database)
+
+
 @pytest.fixture(autouse=True)
 def _no_settings_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A developer's exported SENTRY_DSN or LOG_LEVEL must not change test results."""
-    for name in Settings.model_fields:
+    """A developer's exported SENTRY_DSN, LOG_LEVEL or PGOPTIONS must not change results."""
+    for name in [*Settings.model_fields, "pgoptions"]:
         monkeypatch.delenv(name.upper(), raising=False)
 
 

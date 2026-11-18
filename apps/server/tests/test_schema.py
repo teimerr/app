@@ -134,16 +134,17 @@ def test_user_tables_limit_the_app_role_to_its_own_rows(catalog: psycopg.Connect
         policies = _rows(
             catalog,
             """
-            SELECT permissive, cmd, qual, with_check FROM pg_policies
-            WHERE tablename = %s AND %s = ANY(roles)
+            SELECT cmd, qual, with_check FROM pg_policies
+            WHERE tablename = %s AND %s = ANY(roles) AND permissive = 'PERMISSIVE'
             """,
             table,
             APP_ROLE,
         )
 
-        assert policies == [("PERMISSIVE", "ALL", OWN_ROWS, OWN_ROWS)], (
-            f"{table}: {APP_ROLE} needs exactly one policy, USING and WITH CHECK {OWN_ROWS}. "
-            f"Found {policies}"
+        # Restrictive policies may narrow it further; permissive ones would widen it.
+        assert policies == [("ALL", OWN_ROWS, OWN_ROWS)], (
+            f"{table}: {APP_ROLE} needs exactly one permissive policy, USING and WITH CHECK "
+            f"{OWN_ROWS}; narrow it with AS RESTRICTIVE policies. Found {policies}"
         )
 
 
