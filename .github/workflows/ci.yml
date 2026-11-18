@@ -150,8 +150,8 @@ jobs:
           path: apps/app/playwright-report/
           retention-days: 14
 
-  # The one check to mark as required in branch protection. It passes only when
-  # every job above passed, so adding a job never needs a settings change.
+  # Branch protection requires this check and "CLA signed" (cla.yml). It passes
+  # only when every job above passed, so adding a job needs no settings change.
   ci-passed:
     name: CI passed
     if: ${{ always() }}

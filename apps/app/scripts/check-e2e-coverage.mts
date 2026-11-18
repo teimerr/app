@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { routeForFile, uncoveredRoutes, visitedPaths } from './e2e-coverage.mts';
+import { routeForFile, SPEC_FILE, uncoveredRoutes, visitedPaths } from './e2e-coverage.mts';
 
 const appRoot = join(import.meta.dirname, '..');
 const routesDir = join(appRoot, 'src', 'app');
@@ -19,15 +19,15 @@ const routes = [
   ...new Set(filesUnder(routesDir).flatMap((file) => routeForFile(file) ?? [])),
 ].sort();
 const visited = filesUnder(specsDir)
-  .filter((file) => file.endsWith('.ts'))
+  .filter((file) => SPEC_FILE.test(file))
   .flatMap((file) => visitedPaths(readFileSync(join(specsDir, file), 'utf8')));
 const missing = uncoveredRoutes(routes, visited);
 
 if (missing.length > 0) {
-  console.error(`These screens have no e2e test that visits them:\n`);
+  console.error('These screens have no e2e test that visits them:\n');
   for (const route of missing) console.error(`  ${route}`);
   console.error(
-    `\nAdd a spec under apps/app/e2e/ that calls page.goto() with a path to each screen.`,
+    '\nIn a spec (apps/app/e2e/*.spec.ts), call page.goto() with a path that renders each screen.',
   );
   process.exit(1);
 }

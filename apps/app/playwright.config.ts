@@ -1,10 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
 
+import { SPEC_FILE } from './scripts/e2e-coverage.mts';
+
 const port = 8082;
 const isCI = Boolean(process.env['CI']);
 
 export default defineConfig({
   testDir: './e2e',
+  testMatch: SPEC_FILE,
   fullyParallel: true,
   forbidOnly: isCI,
   // One retry records a trace of the failure; a test that only passes on retry

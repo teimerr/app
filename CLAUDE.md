@@ -9,7 +9,7 @@ Teimerr is a multi-user, open-source task agent: an Expo app (iOS, Android, web)
 - Where rules go. Each rule's message says what to do instead.
   - Python imports and calls: `[tool.ruff.lint.flake8-tidy-imports.banned-api]` in [pyproject.toml](pyproject.toml).
   - Anything structural in Python (layering, schema conventions): a test under `apps/server/tests/`.
-  - TypeScript: the project rules at the top of [eslint.config.js](eslint.config.js) (`no-restricted-syntax`, `no-restricted-globals`, `no-restricted-imports`).
+  - TypeScript: the project rule lists at the top of [eslint.config.js](eslint.config.js) (`projectSyntaxRules`, `phoneGlobals`, …). ESLint lints every tracked JS/TS file; `pnpm lint` fails if a file is skipped.
 - Name the new check in the PR description ("Checks added" in the template).
 
 Background: Lauren Tan, "All Code Is Slop (Except Mine)", AI Engineer CODE 2026.
@@ -49,7 +49,7 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 - Async all the way: no sync SQLAlchemy sessions or engines, no blocking calls in async code. [ruff TID251, ASYNC]
 - Postgres: JSONB never JSON [ruff TID251], `timestamptz`, state columns are text with a CHECK constraint, keys from `uuidv7()`.
 - Routers stay thin. Logic lives in services that the API and the jobs both call.
-- The API lives under `/api/v1` and only grows: old apps meet new servers and new apps meet old self-hosted servers. [CI: oasdiff breaking-change check, generated client up to date]
+- App-facing endpoints live under `/api/v1`. The only routes outside it are `GET /api/server-info`, which tells an app what a server supports, and the health checks `/healthz` and `/readyz`, which deployments depend on. The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [CI: oasdiff breaking-change check, generated client up to date]
 - The app talks to whichever server the user chose. No hard-coded Teimerr hostnames [ESLint]; features come from `GET /api/server-info`.
 - Code that ships to phones (`apps/app/src`, `packages/*/src`) can't assume web or Node globals behave the same on React Native. [ESLint: no global `URL`]
 
