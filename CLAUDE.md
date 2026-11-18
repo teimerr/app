@@ -59,7 +59,7 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 ## Logs and error reports
 
 - Log with `structlog.stdlib.get_logger(__name__)` and key-value pairs: `log.info("task_created", task_id=task.id)`. Every line carries `request_id` during a request.
-- Logs and exception messages hold IDs, not content: no task titles, email text, tokens or query strings. Error reports to Sentry drop request data, local variables and library messages that quote rows or input [test_error_tracking], but they keep the messages of our own exceptions.
+- Logs and exception messages hold IDs, not content: no task titles, email text, tokens or query strings. Logs and error reports replace the messages of libraries that quote rows or input (`teimerr.redaction`), and error reports drop request data and local variables [test_request_context, test_error_tracking]. The messages of our own exceptions are kept, so they must not contain content either.
 
 ## Tests
 

@@ -8,10 +8,11 @@ test keeps the two in step.
 
 from typing import Literal, Self
 
-from pydantic import Field, PostgresDsn, field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sentry_sdk.utils import BadDsn, Dsn
 from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
 
 # The database URL may name no driver or psycopg; the server always uses psycopg 3.
 _DATABASE_SCHEMES = frozenset({"postgres", "postgresql", "postgresql+psycopg"})
@@ -26,7 +27,7 @@ class Settings(BaseSettings):
         frozen=True,
     )
 
-    database_url: PostgresDsn = Field(
+    database_url: str = Field(
         description="Postgres connection URL: postgresql://user:password@host:5432/dbname",
     )
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -54,10 +55,26 @@ class Settings(BaseSettings):
 
     @field_validator("database_url")
     @classmethod
-    def _psycopg_only(cls, value: PostgresDsn) -> PostgresDsn:
-        if value.scheme not in _DATABASE_SCHEMES:
+    def _postgres_with_psycopg(cls, value: str) -> str:
+        # SQLAlchemy's parser, not pydantic's PostgresDsn: it accepts libpq's
+        # Unix-socket form, postgresql:///teimerr?host=/var/run/postgresql.
+        try:
+            url = make_url(value)
+        except ArgumentError:
+            raise ValueError("not a database URL") from None
+        if url.drivername not in _DATABASE_SCHEMES:
             raise ValueError("use postgresql://; the server always connects with psycopg 3")
         return value
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _upper_case(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
+
+    @field_validator("log_format", mode="before")
+    @classmethod
+    def _lower_case(cls, value: object) -> object:
+        return value.lower() if isinstance(value, str) else value
 
     @field_validator("sentry_dsn", "app_sentry_dsn")
     @classmethod
@@ -78,4 +95,4 @@ class Settings(BaseSettings):
 
     @property
     def sqlalchemy_url(self) -> URL:
-        return make_url(str(self.database_url)).set(drivername="postgresql+psycopg")
+        return make_url(self.database_url).set(drivername="postgresql+psycopg")

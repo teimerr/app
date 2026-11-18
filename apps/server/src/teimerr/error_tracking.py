@@ -8,7 +8,6 @@ breadcrumbs, log records, and the messages of exceptions from libraries that
 put row or input values into them.
 """
 
-from importlib.metadata import version
 from typing import cast
 
 import sentry_sdk
@@ -18,18 +17,14 @@ from sentry_sdk.integrations.starlette import StarletteIntegration
 from sentry_sdk.transport import Transport
 from sentry_sdk.types import Event, Hint
 
+from teimerr import SERVER_VERSION
+from teimerr.redaction import REMOVED_MESSAGE, is_data_bearing
 from teimerr.settings import Settings
 
 # Request headers that can't identify a user or carry a credential.
 _KEPT_HEADERS = frozenset(
     {"accept", "content-length", "content-type", "user-agent", "x-request-id"}
 )
-
-# Exceptions from these modules put values into their messages: SQL errors
-# quote the conflicting row ("Key (email)=(…) already exists"), pydantic quotes
-# the invalid input.
-_DATA_BEARING_MODULES = ("psycopg", "sqlalchemy", "pydantic_core", "pydantic")
-REMOVED_MESSAGE = "[removed: this library's messages can contain user data]"
 
 
 def init_error_tracking(settings: Settings, *, transport: type[Transport] | None = None) -> None:
@@ -38,7 +33,7 @@ def init_error_tracking(settings: Settings, *, transport: type[Transport] | None
     sentry_sdk.init(
         dsn=settings.sentry_dsn,
         environment=settings.sentry_environment,
-        release=f"teimerr-server@{version('teimerr-server')}",
+        release=f"teimerr-server@{SERVER_VERSION}",
         data_collection={
             "user_info": False,
             "cookies": {"mode": "off"},
@@ -83,7 +78,6 @@ def scrub_event(event: Event, _hint: Hint) -> Event:
     exception = event.get("exception")
     if exception is not None:
         for value in exception["values"]:
-            module: str = value.get("module") or ""
-            if module.split(".")[0] in _DATA_BEARING_MODULES:
+            if is_data_bearing(value.get("module")):
                 value["value"] = REMOVED_MESSAGE
     return event

@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 
 from conftest import error_routes
@@ -29,7 +30,8 @@ def test_app_endpoints_live_under_api_v1(app: FastAPI) -> None:
 
 
 def test_every_error_response_is_documented_as_a_problem(app: FastAPI) -> None:
-    # Include a route with a request body: FastAPI would document its own 422 for it.
+    # Includes a route with a request body (FastAPI would document its own 422
+    # for it) and an HTML route (FastAPI files its errors under text/html).
     app.include_router(error_routes)
     spec = app.openapi()
 
@@ -40,3 +42,15 @@ def test_every_error_response_is_documented_as_a_problem(app: FastAPI) -> None:
             PROBLEM_MEDIA_TYPE: {"schema": {"$ref": "#/components/schemas/Problem"}}
         }, f"{method} {path}: errors are sent as {PROBLEM_MEDIA_TYPE}"
     assert "HTTPValidationError" not in spec["components"]["schemas"]
+
+
+def test_a_spec_that_fails_to_convert_is_not_cached(app: FastAPI) -> None:
+    errors_as: dict[str, Any] = {"content": {"text/plain": {}, "application/xml": {}}}
+
+    @app.get("/api/v1/two-error-types", responses={"default": errors_as})
+    async def two_error_types() -> None:
+        return None
+
+    for _ in range(2):
+        with pytest.raises(ValueError, match="unpack"):
+            app.openapi()

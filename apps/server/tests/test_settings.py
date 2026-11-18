@@ -42,8 +42,22 @@ def test_database_url_always_uses_psycopg(monkeypatch: pytest.MonkeyPatch, url: 
     assert sqlalchemy_url.host == "db"
 
 
+def test_database_url_can_name_a_unix_socket(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql:///teimerr?host=/var/run/postgresql")
+
+    sqlalchemy_url = Settings.from_env().sqlalchemy_url
+
+    assert sqlalchemy_url.database == "teimerr"
+    assert sqlalchemy_url.query == {"host": "/var/run/postgresql"}
+
+
 @pytest.mark.parametrize(
-    "url", ["postgresql+asyncpg://u:hunter2@db/teimerr", "mysql://u:hunter2@db/teimerr"]
+    "url",
+    [
+        "postgresql+asyncpg://u:hunter2@db/teimerr",
+        "mysql://u:hunter2@db/teimerr",
+        "not a url hunter2",
+    ],
 )
 def test_other_databases_and_drivers_are_rejected_without_echoing_the_url(
     monkeypatch: pytest.MonkeyPatch, url: str
@@ -81,3 +95,14 @@ def test_the_app_dsn_must_use_https(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(ValidationError, match="https"):
         Settings.from_env()
+
+
+def test_log_settings_ignore_case(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("LOG_LEVEL", "debug")
+    monkeypatch.setenv("LOG_FORMAT", "Console")
+
+    settings = Settings.from_env()
+
+    assert settings.log_level == "DEBUG"
+    assert settings.log_format == "console"

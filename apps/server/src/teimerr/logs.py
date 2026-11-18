@@ -4,6 +4,8 @@ Code logs with `structlog.stdlib.get_logger(__name__)` and key-value pairs
 (`log.info("task_created", task_id=...)`). Records from libraries such as
 uvicorn go through the same formatter. Every line carries the bound context:
 `request_id` during a request, and `user_id` once login exists (0.4).
+Tracebacks leave out the messages of libraries that quote user data
+(teimerr.redaction).
 """
 
 import logging
@@ -11,7 +13,9 @@ import sys
 from typing import Literal, TextIO
 
 import structlog
-from structlog.typing import Processor
+from structlog.typing import ExcInfo, Processor
+
+from teimerr.redaction import format_exception_redacted
 
 _URL_LOGGING_CLIENTS = ("httpx2", "httpcore", "urllib3")
 
@@ -35,11 +39,14 @@ def configure_logging(
         cache_logger_on_first_use=False,
     )
     rendering: list[Processor] = (
-        # A plain traceback string: structlog's dict tracebacks include local
-        # variables, which can hold tokens and user content.
-        [structlog.processors.format_exc_info, structlog.processors.JSONRenderer()]
+        # A plain traceback string, not structlog's dict tracebacks: those
+        # include local variables, which can hold tokens and user content.
+        [
+            structlog.processors.ExceptionRenderer(format_exception_redacted),
+            structlog.processors.JSONRenderer(),
+        ]
         if log_format == "json"
-        else [structlog.dev.ConsoleRenderer()]
+        else [structlog.dev.ConsoleRenderer(exception_formatter=_console_exception)]
     )
     handler = logging.StreamHandler(stream or sys.stderr)
     handler.setFormatter(
@@ -62,3 +69,7 @@ def configure_logging(
         logging.getLogger(name).setLevel(
             max(logging.WARNING, logging.getLevelNamesMapping()[level])
         )
+
+
+def _console_exception(sio: TextIO, exc_info: ExcInfo) -> None:
+    sio.write("\n" + format_exception_redacted(exc_info))

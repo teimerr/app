@@ -113,12 +113,14 @@ PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 
 def use_problem_media_type(spec: dict[str, Any]) -> None:
-    """Move the documented error schema to application/problem+json.
+    """File the documented error schema under application/problem+json.
 
-    FastAPI files every response model under the route's media type
-    (application/json); the errors are sent as application/problem+json.
+    FastAPI files every response model under the route's own media type
+    (application/json, or text/html for an HTML route); errors are always
+    sent as application/problem+json.
     """
     for path_item in spec.get("paths", {}).values():
         for operation in path_item.values():
-            content = operation["responses"]["default"]["content"]
-            content[PROBLEM_MEDIA_TYPE] = content.pop("application/json")
+            default = operation["responses"]["default"]
+            (problem,) = default["content"].values()
+            default["content"] = {PROBLEM_MEDIA_TYPE: problem}

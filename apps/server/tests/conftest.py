@@ -1,14 +1,17 @@
 import io
 import json
+import logging
 import os
 from collections.abc import Generator
 from typing import Any
 
 import psycopg
 import pytest
+import structlog
 from fastapi import APIRouter, FastAPI
+from fastapi.responses import HTMLResponse
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, PostgresDsn
+from pydantic import BaseModel
 from sqlalchemy import text
 
 from teimerr.api.deps import EngineDep
@@ -49,7 +52,7 @@ def _no_settings_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def make_settings(database_url: str, **overrides: Any) -> Settings:
-    return Settings(database_url=PostgresDsn(database_url), **overrides)
+    return Settings(database_url=database_url, **overrides)
 
 
 @pytest.fixture
@@ -80,12 +83,33 @@ class LogCapture:
         return [record for record in self.records() if record["event"] == event]
 
 
+_LOGGERS_CONFIGURED = (
+    "",
+    "uvicorn",
+    "uvicorn.error",
+    "uvicorn.access",
+    "httpx2",
+    "httpcore",
+    "urllib3",
+)
+
+
 @pytest.fixture
-def logs() -> LogCapture:
-    """JSON log lines, configured the way `teimerr web` does it."""
+def logs() -> Generator[LogCapture]:
+    """JSON log lines, configured the way `teimerr web` does it, then put back."""
+    saved_structlog = structlog.get_config()
+    saved_loggers = [
+        (logger, logger.handlers[:], logger.level, logger.propagate)
+        for logger in map(logging.getLogger, _LOGGERS_CONFIGURED)
+    ]
     capture = LogCapture()
     configure_logging("INFO", "json", stream=capture.stream)
-    return capture
+    yield capture
+    structlog.configure(**saved_structlog)
+    for logger, handlers, level, propagate in saved_loggers:
+        logger.handlers = handlers
+        logger.setLevel(level)
+        logger.propagate = propagate
 
 
 # Routes that exist only in tests, to drive each kind of error through the app.
@@ -110,6 +134,17 @@ async def conflict() -> None:
 @error_routes.get("/unavailable")
 async def unavailable() -> None:
     raise ApiError(503, "Try again later.")
+
+
+@error_routes.get("/invalid-response", response_model=Thing)
+async def invalid_response() -> dict[str, str]:
+    # A server bug: the response breaks its own model, and FastAPI's error quotes it.
+    return {"title": "Call the dentist"}
+
+
+@error_routes.get("/page", response_class=HTMLResponse)
+async def page() -> str:
+    return "<p>Not JSON</p>"
 
 
 @error_routes.get("/crash")

@@ -11,7 +11,8 @@ from sentry_sdk.envelope import Envelope
 from sentry_sdk.transport import Transport
 
 from conftest import make_settings
-from teimerr.error_tracking import REMOVED_MESSAGE, init_error_tracking
+from teimerr.error_tracking import init_error_tracking
+from teimerr.redaction import REMOVED_MESSAGE
 from teimerr.request_id import REQUEST_ID_HEADER
 
 TEST_DSN = "https://public@sentry.example/1"
@@ -85,6 +86,18 @@ def test_database_error_messages_are_removed(
     assert {value["type"] for value in values} == {"UniqueViolation", "IntegrityError"}
     assert all(value["value"] == REMOVED_MESSAGE for value in values)
     assert "ada@example.org" not in json.dumps(event)
+
+
+def test_invalid_response_content_is_removed(
+    test_routes_client: TestClient, sentry_events: list[dict[str, Any]]
+) -> None:
+    test_routes_client.get("/api/v1/test/invalid-response")
+
+    [event] = sentry_events
+    [value] = event["exception"]["values"]
+    assert value["type"] == "ResponseValidationError"
+    assert value["value"] == REMOVED_MESSAGE
+    assert "dentist" not in json.dumps(event)
 
 
 def test_handled_errors_are_not_reported(

@@ -6,8 +6,8 @@ An empty value counts as unset, so `SENTRY_DSN=` in an `.env` file switches erro
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `DATABASE_URL` | required | Postgres connection URL, `postgresql://user:password@host:5432/dbname`. `postgres://` works too. The server always connects with psycopg 3, so naming another driver is an error. |
-| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Health checks are logged at `DEBUG`. |
+| `DATABASE_URL` | required | Postgres connection URL, `postgresql://user:password@host:5432/dbname`. `postgres://` works too, and so does a Unix socket: `postgresql:///dbname?host=/var/run/postgresql`. The server always connects with psycopg 3, so naming another driver is an error. |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, in any case. Health checks are logged at `DEBUG`. |
 | `LOG_FORMAT` | `json` | `json` writes one JSON object per line to stderr. `console` is easier to read during development. |
 | `SENTRY_DSN` | unset | Sends the server's unhandled exceptions to Sentry, or to a service that accepts Sentry's SDK, such as GlitchTip. See "Error reports" below. |
 | `SENTRY_ENVIRONMENT` | `production` | The environment name on error reports from the server and from the app, for example `staging`. |
@@ -31,4 +31,8 @@ With `SENTRY_DSN` set, the server reports exceptions that no handler caught, tag
 - breadcrumbs and log records;
 - the messages of database and validation errors, which can quote rows and input.
 
-Errors the server answers on purpose, such as a 404 or a 503 while the database is down, aren't reported.
+The server's own error log leaves out those messages too, and keeps their type and stack trace. Errors the server answers on purpose, such as a 404 or a 503 while the database is down, aren't reported.
+
+## Request IDs
+
+Every response carries an `X-Request-ID` header with a new UUIDv7, which also appears in the problem body of an error, on every log line of the request, and on its error report. A client may send its own `X-Request-ID` (up to 128 letters, digits and `._:-`); the server logs it as `client_request_id` next to its own ID.

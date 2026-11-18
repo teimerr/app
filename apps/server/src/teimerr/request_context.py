@@ -1,11 +1,13 @@
 """Request IDs, the access log, and the last line of defence for unhandled errors.
 
-`RequestContextMiddleware` wraps every HTTP request. It gives the request an ID
-(the client's `X-Request-ID` if it is well-formed, otherwise a new UUIDv7),
-binds it to the log context, returns it as a response header, and writes one
-access log line. An exception that no handler caught is logged and reported
-here, while the request ID is still bound, and turned into a 500 problem
-response.
+`RequestContextMiddleware` wraps every HTTP request. It gives the request a new
+UUIDv7 as its ID, binds it to the log context, returns it in the `X-Request-ID`
+response header, and writes one access log line. A well-formed `X-Request-ID`
+from the client is logged as `client_request_id`. It never replaces the
+server's ID, so no client can make two requests share one.
+
+An exception that no handler caught is logged and reported here, while the
+request ID is still bound, and turned into a 500 problem response.
 """
 
 import logging
@@ -39,7 +41,10 @@ class RequestContextMiddleware:
             await self.app(scope, receive, send)
             return
 
-        request_id = _incoming_request_id(scope) or str(uuid.uuid7())
+        context = {"request_id": str(uuid.uuid7())}
+        if client_request_id := _client_request_id(scope):
+            context["client_request_id"] = client_request_id
+        request_id = context["request_id"]
         started = time.perf_counter()
         status: int | None = None
 
@@ -52,13 +57,13 @@ class RequestContextMiddleware:
 
         with (
             request_id_bound(request_id),
-            structlog.contextvars.bound_contextvars(request_id=request_id),
+            structlog.contextvars.bound_contextvars(**context),
         ):
             try:
                 await self.app(scope, receive, send_with_request_id)
             except Exception as error:
                 log.exception("unhandled_error")
-                sentry_sdk.capture_exception(error, tags={"request_id": request_id})
+                sentry_sdk.capture_exception(error, tags=context)
                 if status is not None:
                     # The response has started, so the client can't get a
                     # problem body. Let the server close the connection.
@@ -68,7 +73,7 @@ class RequestContextMiddleware:
                 _log_request(scope, status, started)
 
 
-def _incoming_request_id(scope: Scope) -> str | None:
+def _client_request_id(scope: Scope) -> str | None:
     for key, value in scope["headers"]:
         if key == _REQUEST_ID_HEADER_KEY:
             candidate = value.decode("latin-1")

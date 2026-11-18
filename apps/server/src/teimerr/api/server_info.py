@@ -4,11 +4,10 @@ It sits outside /api/v1 so that an app can read it from any server, including
 one that speaks a different API version.
 """
 
-from importlib.metadata import version
-
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from teimerr import SERVER_VERSION
 from teimerr.api.deps import SettingsDep
 
 API_VERSIONS = ["v1"]
@@ -48,7 +47,7 @@ async def server_info(settings: SettingsDep) -> ServerInfo:
         else None
     )
     return ServerInfo(
-        version=version("teimerr-server"),
+        version=SERVER_VERSION,
         api_versions=API_VERSIONS,
         features=[],
         min_app_version=MIN_APP_VERSION,
