@@ -1,0 +1,72 @@
+# CLAUDE.md
+
+Teimerr is a multi-user, open-source task agent: an Expo app (iOS, Android, web) and a self-hostable Python server. It rebuilds the single-user app 007 one feature at a time. Decisions are in [docs/decisions/](docs/decisions/), porting status in [docs/port-log.md](docs/port-log.md).
+
+## Fixing mistakes
+
+- Always fix the root cause, even when that means a bigger rework, instead of a quick and dirty hotfix. Then set up a lint rule (or a type, test or API change) so the same mistake fails CI in the future, and fix every existing instance it finds.
+- Prefer, in this order: a design that makes the mistake impossible, a type, a lint rule or architecture test, and only then a line in this file. A comment explaining a bad pattern doesn't stop the next instance; an error does.
+- Where rules go. Each rule's message says what to do instead.
+  - Python imports and calls: `[tool.ruff.lint.flake8-tidy-imports.banned-api]` in [pyproject.toml](pyproject.toml).
+  - Anything structural in Python (layering, schema conventions): a test under `apps/server/tests/`.
+  - TypeScript: the project rules at the top of [eslint.config.js](eslint.config.js) (`no-restricted-syntax`, `no-restricted-globals`, `no-restricted-imports`).
+- Name the new check in the PR description ("Checks added" in the template).
+
+Background: Lauren Tan, "All Code Is Slop (Except Mine)", AI Engineer CODE 2026.
+
+## Commands
+
+Run all of these before calling a task done; CI runs the same ones.
+
+```sh
+docker compose up -d --wait db     # Postgres 18 + pgvector for the tests
+uv sync && pnpm install
+uv run ruff format . && uv run ruff check . && uv run pyright && uv run pytest
+pnpm lint && pnpm typecheck && pnpm test
+pnpm e2e:coverage && pnpm e2e      # Playwright against the exported web build
+pnpm api:generate                  # after any API change; commit the result
+```
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `apps/server/` | Python: FastAPI web + worker (uv). Package `teimerr` in `src/`. |
+| `apps/app/` | Expo app. Screens in `src/app/` (Expo Router), Playwright specs in `e2e/`. |
+| `packages/core/` | Pure TypeScript shared by the app: time, formatting, server address. |
+| `packages/api-client/` | Generated from the server's OpenAPI spec. Never edit by hand. |
+| `deploy/compose/` | Self-host Docker Compose. |
+| `evals/` | Eval runner and synthetic fixtures. |
+
+## Multi-user rules
+
+The checks named in brackets enforce a rule today. Rules without one get a check when the code they govern arrives.
+
+- Every table with user data has `user_id … references users on delete cascade`, an index starting with `user_id`, and forced row-level security with a policy. [0.3: meta-test]
+- Every request and job runs in a transaction that first sets `app.user_id`, as the `app` role. The `system` role bypasses row-level security and is only for cross-user work: fan-out jobs, login lookup, invite redemption.
+- No per-user state in module globals or process memory. Use the database, `per_user_lock` and `coalesce`. 007 kept replan state in module globals, which only works for one user in one process.
+- Environment settings describe the instance only. Per-user preferences live in the database.
+- Async all the way: no sync SQLAlchemy sessions or engines, no blocking calls in async code. [ruff TID251, ASYNC]
+- Postgres: JSONB never JSON [ruff TID251], `timestamptz`, state columns are text with a CHECK constraint, keys from `uuidv7()`.
+- Routers stay thin. Logic lives in services that the API and the jobs both call.
+- The API lives under `/api/v1` and only grows: old apps meet new servers and new apps meet old self-hosted servers. [CI: oasdiff breaking-change check, generated client up to date]
+- The app talks to whichever server the user chose. No hard-coded Teimerr hostnames [ESLint]; features come from `GET /api/server-info`.
+- Code that ships to phones (`apps/app/src`, `packages/*/src`) can't assume web or Node globals behave the same on React Native. [ESLint: no global `URL`]
+
+## Tests
+
+- Every PR has tests. Python tests run against a real Postgres; don't mock it away and don't skip when it's down.
+- Every screen needs a Playwright test. `pnpm e2e:coverage` fails when a screen in `apps/app/src/app/` isn't visited by any spec's `page.goto()`. Specs import `test` from `e2e/fixtures.ts`, which fails a test on browser console errors.
+- Flaky tests get fixed, not retried or skipped: CI fails a run in which a test only passed on retry.
+
+## 007 reference
+
+- `../007` is the behaviour reference. Claude Code reads it when it is listed under `permissions.additionalDirectories` in `.claude/settings.json`. Paths like `services/plan/solver.py` are under `backend/app/` there.
+- Read it to understand what a feature does and why. Don't copy its single-user assumptions: one process, in-memory queue and event bus, module-level state, sync database sessions inside async code.
+- A PR that ports a feature names the 007 files and what changed, and adds a row to [docs/port-log.md](docs/port-log.md).
+
+## Working rules
+
+- Before coding a PR, write a short design note with the tradeoffs and a recommendation, and get it approved.
+- One decision, one file in `docs/decisions/`.
+- Expo changes every SDK. Read the docs for the SDK in `apps/app/package.json` (<https://docs.expo.dev/llms.txt>) rather than relying on memory, and add Expo packages with `pnpm --filter @teimerr/app exec expo install <package>`.

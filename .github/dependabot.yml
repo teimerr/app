@@ -1,0 +1,21 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+
+# npm is left out on purpose: Expo pins React Native and its native modules
+# per SDK, so JavaScript dependencies move with `expo install --fix` during an
+# SDK upgrade, not one package at a time.
