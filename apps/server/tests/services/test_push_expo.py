@@ -3,7 +3,8 @@
 Expo answers a well-formed token it doesn't know with a DeviceNotRegistered
 ticket (checked 2026-11-19), so a made-up token takes the whole path:
 registration, the request, Expo's answer and the token's deletion. These
-tests need the internet, so they run only on request: `uv run pytest -m expo`.
+tests need the internet, so they run only on request:
+`uv run pytest --expo -m expo`.
 """
 
 from uuid import UUID

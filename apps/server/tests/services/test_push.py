@@ -1,19 +1,29 @@
 """Push tokens and notifications, against a fake Expo (`support.FakeExpo`).
 
-The real Expo is called only by test_push_expo.py, which runs on request.
+The real Expo is called only by test_push_expo.py, which runs with --expo.
 """
 
+import asyncio
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx2
+import psycopg
 import pytest
 from sqlalchemy import select, update
 
 from factories import device_session, expo_token, new_user
-from support import FakeExpo, LogCapture, make_due, make_settings, queued_jobs, run_until_idle
+from support import (
+    FakeExpo,
+    LogCapture,
+    eventually,
+    make_due,
+    make_settings,
+    queued_jobs,
+    run_until_idle,
+)
 from teimerr.db.database import Database
 from teimerr.db.models import Client, DeviceSession, PushDevice
 from teimerr.jobs import UserScope
@@ -160,6 +170,52 @@ async def test_a_token_cannot_be_registered_for_another_users_session(
     assert await _devices(fresh_database) == []
 
 
+async def test_a_signed_out_session_cannot_take_a_token(
+    fresh_database: Database, fake_expo: FakeExpo, users: tuple[UUID, UUID]
+) -> None:
+    # The sign-out committed between the request's token check and registering.
+    alice, bob = users
+    bobs = await _phone(fresh_database, fake_expo, bob)
+    alices_session = await _signed_in(fresh_database, alice)
+    async with fresh_database.user_session(alice) as db:
+        await sessions.revoke_session(db, alices_session)
+
+    with pytest.raises(RegistrationRefusedError) as refused:
+        await _register(fresh_database, alice, alices_session, bobs.token)
+
+    assert refused.value.refusal == Refusal.SESSION_ENDED
+    [device] = await _devices(fresh_database)
+    assert device.session_id == bobs.session_id
+
+
+def _waiting_for_a_lock(url: str) -> bool:
+    with psycopg.connect(url) as conn:
+        row = conn.execute(
+            "SELECT count(*) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        ).fetchone()
+    return row is not None and row[0] > 0
+
+
+async def test_a_token_two_sessions_register_at_once_goes_to_the_later(
+    fresh_database: Database, fresh_url: str, users: tuple[UUID, UUID]
+) -> None:
+    alice, bob = users
+    alices_session = await _signed_in(fresh_database, alice)
+    bobs_session = await _signed_in(fresh_database, bob)
+    token = expo_token()
+
+    async with fresh_database.system_session() as first:
+        await push.register(first, user_id=alice, session_id=alices_session, token=token)
+        # Bob registers the same token before Alice's registration commits.
+        later = asyncio.create_task(_register(fresh_database, bob, bobs_session, token))
+        await eventually(lambda: _waiting_for_a_lock(fresh_url))
+    await later
+
+    [device] = await _devices(fresh_database)
+    assert (device.user_id, device.session_id) == (bob, bobs_session)
+
+
 async def test_signing_out_deletes_the_token(
     fresh_database: Database, fake_expo: FakeExpo, users: tuple[UUID, UUID]
 ) -> None:
@@ -289,7 +345,7 @@ async def test_other_errors_keep_the_token_and_log_no_token_or_text(
 @pytest.mark.parametrize(
     ("reachable", "outages"), [(False, []), (True, [429]), (True, [503])], ids=str
 )
-async def test_an_unreachable_or_busy_expo_raises_for_a_retry(
+async def test_an_expo_that_did_not_take_the_request_raises_for_a_retry(
     fresh_database: Database,
     fresh_url: str,
     fake_expo: FakeExpo,
@@ -308,6 +364,46 @@ async def test_an_unreachable_or_busy_expo_raises_for_a_retry(
 
     assert len(await _devices(fresh_database)) == 1
     assert queued_jobs(fresh_url) == []
+
+
+@pytest.mark.parametrize(("lose_answers", "outages"), [(True, []), (False, [500])], ids=str)
+async def test_an_expo_that_may_have_taken_the_request_raises_for_no_retry(
+    fresh_database: Database,
+    fresh_url: str,
+    fake_expo: FakeExpo,
+    http: httpx2.AsyncClient,
+    users: tuple[UUID, UUID],
+    lose_answers: bool,
+    outages: list[int],
+) -> None:
+    alice, _ = users
+    await _phone(fresh_database, fake_expo, alice)
+    fake_expo.lose_answers = lose_answers
+    fake_expo.outages = outages
+
+    with pytest.raises(expo.ExpoNoAnswerError):
+        await push.send(UserScope(alice, fresh_database, http), push.TEST_NOTIFICATION)
+
+    assert len(await _devices(fresh_database)) == 1
+    assert queued_jobs(fresh_url) == []
+
+
+async def test_a_notification_goes_to_the_newest_devices_one_request_takes(
+    fresh_database: Database,
+    fake_expo: FakeExpo,
+    http: httpx2.AsyncClient,
+    users: tuple[UUID, UUID],
+) -> None:
+    alice, _ = users
+    oldest = await _phone(fresh_database, fake_expo, alice)
+    for _ in range(push.MAX_DEVICES):
+        await _phone(fresh_database, fake_expo, alice)
+
+    await push.send(UserScope(alice, fresh_database, http), push.TEST_NOTIFICATION)
+
+    sent = [m["to"] for m in fake_expo.sent]
+    assert len(sent) == push.MAX_DEVICES
+    assert oldest.token not in sent
 
 
 async def test_a_request_expo_refuses_raises_without_quoting_it(
@@ -405,7 +501,7 @@ async def test_a_receipt_check_keeps_a_token_registered_since(
     assert [d.expo_token for d in await _devices(fresh_database)] == [new_token]
 
 
-async def test_an_unreachable_expo_raises_for_a_retry_of_the_receipt_check(
+async def test_a_receipt_check_raises_whenever_expo_did_not_answer(
     fresh_database: Database,
     fresh_url: str,
     fake_expo: FakeExpo,
@@ -417,7 +513,8 @@ async def test_an_unreachable_expo_raises_for_a_retry_of_the_receipt_check(
     receipts = await _sent(fresh_database, fresh_url, http, alice)
     fake_expo.outages = [502]
 
-    with pytest.raises(expo.ExpoUnavailableError):
+    # The job retries both: looking receipts up again changes nothing.
+    with pytest.raises(expo.ExpoNoAnswerError):
         await push.check_receipts(UserScope(alice, fresh_database, http), receipts)
 
 
@@ -482,10 +579,57 @@ async def test_the_test_push_is_retried_while_expo_is_down(
 
     await run_until_idle(settings, fresh_database, fake_expo.transport())
     [waiting] = queued_jobs(fresh_url)
-    assert (waiting.task_name, waiting.attempts) == ("send_test_push", 1)
+    assert (waiting.task_name, waiting.args["attempt"]) == ("send_test_push", 1)
     make_due(fresh_url)
     await run_until_idle(settings, fresh_database, fake_expo.transport())
 
     assert [m["to"] for m in fake_expo.sent] == [phone.token]
     assert [e["error"] for e in logs.events("job_retrying")] == ["ExpoUnavailableError"]
     assert logs.events("job_failed") == []
+
+
+async def test_a_test_push_whose_answer_was_lost_is_not_sent_again(
+    fresh_database: Database,
+    fresh_url: str,
+    fake_expo: FakeExpo,
+    users: tuple[UUID, UUID],
+    logs: LogCapture,
+) -> None:
+    alice, _ = users
+    await _phone(fresh_database, fake_expo, alice)
+    fake_expo.lose_answers = True
+    async with fresh_database.user_session(alice) as db:
+        await push.send_test(db, alice)
+
+    await run_until_idle(make_settings(fresh_url), fresh_database, fake_expo.transport())
+
+    assert len(fake_expo.sent) == 1
+    [job] = queued_jobs(fresh_url)
+    assert (job.task_name, job.status) == ("send_test_push", "failed")
+    assert logs.events("job_retrying") == []
+    assert [e["error"] for e in logs.events("job_failed")] == ["ExpoNoAnswerError"]
+
+
+async def test_a_receipt_check_whose_answer_was_lost_runs_again(
+    fresh_database: Database,
+    fresh_url: str,
+    fake_expo: FakeExpo,
+    users: tuple[UUID, UUID],
+    logs: LogCapture,
+) -> None:
+    alice, _ = users
+    await _phone(fresh_database, fake_expo, alice)
+    settings = make_settings(fresh_url)
+    async with fresh_database.user_session(alice) as db:
+        await push.send_test(db, alice)
+    await run_until_idle(settings, fresh_database, fake_expo.transport())
+    [check] = queued_jobs(fresh_url)
+
+    fake_expo.lose_answers = True
+    make_due(fresh_url)
+    await run_until_idle(settings, fresh_database, fake_expo.transport())
+
+    [again] = queued_jobs(fresh_url)
+    assert again.task_name == "check_push_receipts"
+    assert again.args == {**check.args, "attempt": 1}
+    assert [e["error"] for e in logs.events("job_retrying")] == ["ExpoNoAnswerError"]

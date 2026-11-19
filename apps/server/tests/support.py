@@ -291,7 +291,8 @@ class FakeExpo:
 
     `ticket_errors` and `receipt_errors` fail a token's ticket or its receipt
     with an error code. `outages` are status codes answered, in turn, before
-    the next request goes through; `reachable` False fails every connection.
+    the next request goes through; `reachable` False fails every connection,
+    and `lose_answers` handles each request but times out before answering.
     Its error messages quote the token, as Expo's do.
     """
 
@@ -300,6 +301,7 @@ class FakeExpo:
     receipt_errors: dict[str, str] = field(default_factory=dict[str, str])
     outages: list[int] = field(default_factory=list[int])
     reachable: bool = True
+    lose_answers: bool = False
     sent: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     receipt_requests: list[list[str]] = field(default_factory=list[list[str]])
     _receipts: dict[str, str] = field(default_factory=dict[str, str])
@@ -316,11 +318,14 @@ class FakeExpo:
             )
         match (request.url.host, request.url.path):
             case ("exp.host", "/--/api/v2/push/send"):
-                return self._send(json.loads(request.content))
+                response = self._send(json.loads(request.content))
             case ("exp.host", "/--/api/v2/push/getReceipts"):
-                return self._get_receipts(json.loads(request.content)["ids"])
+                response = self._get_receipts(json.loads(request.content)["ids"])
             case _:
-                return httpx2.Response(404)
+                response = httpx2.Response(404)
+        if self.lose_answers:
+            raise httpx2.ReadTimeout("no answer", request=request)
+        return response
 
     def _send(self, messages: list[dict[str, Any]]) -> httpx2.Response:
         tickets: list[dict[str, Any]] = []
@@ -562,18 +567,25 @@ class QueuedJob:
     """Seconds until the job may run; negative once it may."""
 
 
-def queued_jobs(url: str, task_name: str | None = None) -> list[QueuedJob]:
-    """The jobs in the queue, oldest first, read as the database owner."""
+def queued_jobs(url: str, task_name: str | None = None, *, system: bool = False) -> list[QueuedJob]:
+    """The jobs in the queue, oldest first, read as the database owner.
+
+    Without a task name, the worker's system jobs are left out unless `system`:
+    a worker queues them as a minute turns, so a test would otherwise see
+    them only when a minute turned while it ran.
+    """
+    left_out = [] if system or task_name is not None else [j.name for j in jobs.system_jobs()]
     with psycopg.connect(url) as conn:
         rows = conn.execute(
             """
             SELECT id, task_name, status::text, args, lock, queueing_lock, attempts,
                    extract(epoch FROM coalesce(scheduled_at, now()) - now())::float
             FROM procrastinate.procrastinate_jobs
-            WHERE %(task_name)s::text IS NULL OR task_name = %(task_name)s
+            WHERE (%(task_name)s::text IS NULL OR task_name = %(task_name)s)
+              AND task_name <> ALL(%(left_out)s::text[])
             ORDER BY id
             """,
-            {"task_name": task_name},
+            {"task_name": task_name, "left_out": left_out},
         ).fetchall()
     return [QueuedJob(*row) for row in rows]
 

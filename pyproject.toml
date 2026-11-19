@@ -86,19 +86,10 @@ testpaths = ["apps/server/tests"]
 # folders hold test files of the same name; pythonpath makes support.py and
 # factories.py importable from every folder.
 pythonpath = ["apps/server/tests"]
-# Tests marked `expo` call Expo's real push API, so they run only on request:
-# `uv run pytest -m expo` (the last -m wins).
-addopts = [
-    "--strict-markers",
-    "--strict-config",
-    "-ra",
-    "--import-mode=importlib",
-    "-m",
-    "not expo",
-]
+addopts = ["--strict-markers", "--strict-config", "-ra", "--import-mode=importlib"]
 xfail_strict = true
 markers = [
     "db: needs the Postgres from compose.yaml (or TEST_DATABASE_URL)",
-    "expo: calls Expo's real push API; run with `-m expo` before merging push changes",
+    "expo: calls Expo's real push API; runs only with --expo (conftest.py)",
 ]
 filterwarnings = ["error"]

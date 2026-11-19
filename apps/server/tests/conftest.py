@@ -32,6 +32,28 @@ from teimerr.settings import Settings
 from teimerr.web.app import create_app
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--expo",
+        action="store_true",
+        help="Also run the tests marked expo, which call Expo's real push API",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Leave out the tests that call Expo unless --expo asks for them.
+
+    An option, not `-m "not expo"` in addopts: any -m on the command line,
+    such as `-m db`, would replace that and call Expo unasked.
+    """
+    if config.getoption("--expo"):
+        return
+    calls_expo = [item for item in items if item.get_closest_marker("expo") is not None]
+    if calls_expo:
+        config.hook.pytest_deselected(items=calls_expo)
+        items[:] = [item for item in items if item.get_closest_marker("expo") is None]
+
+
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"

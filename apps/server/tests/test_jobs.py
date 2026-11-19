@@ -87,6 +87,27 @@ async def flaky(user: UserScope) -> None:
         raise _failures[user.user_id].pop(0)
 
 
+@user_job("test.tapped_again", retry=Retry(on=(ServiceDownError,), retries=1, backoff=60))
+async def tapped_again(user: UserScope) -> None:
+    if _failures[user.user_id]:
+        # The person taps again while this run waits for the service, which
+        # then fails. (Delayed, so the worker doesn't run the copy right away.)
+        async with user.session() as db:
+            await tapped_again.defer(db, user.user_id, coalesce=True, delay=timedelta(hours=1))
+        raise _failures[user.user_id].pop(0)
+
+
+@user_job(
+    "test.pick_flaky",
+    args=Picked,
+    retry=Retry(on=(ServiceDownError,), retries=1, backoff=60),
+)
+async def pick_flaky(user: UserScope, picked: Picked) -> None:
+    if _failures[user.user_id]:
+        raise _failures[user.user_id].pop(0)
+    _picked[user.user_id] = picked
+
+
 @pytest.fixture
 def queue_settings(fresh_url: str) -> Settings:
     return make_settings(fresh_url)
@@ -296,8 +317,10 @@ async def test_a_job_that_works_on_its_retry_is_not_reported(
         await flaky.defer(db, alice)
 
     await run_until_idle(queue_settings, fresh_database)
-    [waiting] = queued_jobs(fresh_url)
-    assert (waiting.status, waiting.attempts) == ("todo", 1)
+    queued = queued_jobs(fresh_url)
+    assert len(queued) == 1, queued
+    [waiting] = queued
+    assert (waiting.status, waiting.args) == ("todo", {"user_id": str(alice), "attempt": 1})
     assert 0 < waiting.due_in <= 60
     make_due(fresh_url)
     await run_until_idle(queue_settings, fresh_database)
@@ -333,6 +356,49 @@ async def test_a_job_that_fails_its_last_retry_is_reported(
     assert len(logs.events("job_retrying")) == 1
     [failed] = logs.events("job_failed")
     assert failed["error"] == "ServiceDownError"
+
+
+async def test_a_retry_keeps_the_jobs_arguments(
+    fresh_database: Database, fresh_url: str, queue_settings: Settings, users: tuple[UUID, UUID]
+) -> None:
+    alice, _ = users
+    _failures[alice] = [ServiceDownError()]
+    picked = Picked(task_ids=[uuid4()])
+    async with fresh_database.user_session(alice) as db:
+        await pick_flaky.defer(db, alice, picked)
+
+    await run_until_idle(queue_settings, fresh_database)
+    make_due(fresh_url)
+    await run_until_idle(queue_settings, fresh_database)
+
+    assert _picked[alice] == picked
+    assert queued_jobs(fresh_url) == []
+
+
+async def test_a_retry_coalesces_with_a_copy_queued_meanwhile(
+    fresh_database: Database,
+    fresh_url: str,
+    queue_settings: Settings,
+    users: tuple[UUID, UUID],
+    logs: LogCapture,
+) -> None:
+    # Procrastinate's own retry would put the failed job back in the queue,
+    # which the waiting copy's queueing lock refuses: the job stayed `doing`.
+    alice, _ = users
+    _failures[alice] = [ServiceDownError()]
+    async with fresh_database.user_session(alice) as db:
+        await tapped_again.defer(db, alice, coalesce=True)
+
+    await run_until_idle(queue_settings, fresh_database)
+
+    # Only the copy waits; the retry joined it, and no job is left `doing`.
+    [waiting] = queued_jobs(fresh_url)
+    assert (waiting.status, waiting.args) == ("todo", {"user_id": str(alice)})
+    assert len(logs.events("job_retrying")) == 1
+    make_due(fresh_url)
+    await run_until_idle(queue_settings, fresh_database)
+    assert queued_jobs(fresh_url) == []
+    assert logs.events("job_failed") == []
 
 
 async def test_a_job_is_retried_only_for_the_errors_it_names(

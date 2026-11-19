@@ -18,8 +18,8 @@ Options when defining or queueing a user job:
   the same time, wherever they were queued.
 - `coalesce` (when queueing): while the user's job is waiting, queueing it
   again does nothing, so a burst of requests leaves one job.
-- `delay` (when queueing): the job runs no earlier than this long after the
-  transaction commits.
+- `delay` (when queueing): the job runs this long after `defer`, or later,
+  by the database's clock, which also decides when a job is due.
 - `retry` (on the job): a job that raised one of the listed exceptions runs
   again after a growing wait, such as after an outside service was down.
 
@@ -41,8 +41,9 @@ import procrastinate
 import sentry_sdk
 import structlog
 from procrastinate.exceptions import AlreadyEnqueued, ConnectorException, UniqueViolation
-from procrastinate.jobs import Job, Status
+from procrastinate.jobs import Status
 from pydantic import BaseModel
+from sqlalchemy import DateTime, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teimerr.db.database import (
@@ -100,18 +101,24 @@ class Retry:
     """Run a job again after it raised one of `on`, at most `retries` more times.
 
     The waits grow: `backoff` seconds, then its square, its cube, and so on.
-    A failure that will be retried is logged as `job_retrying`; only the last
-    one is reported as `job_failed`.
+    A retry is a new job with the same arguments, queued after the wait and
+    coalesced if the failed one was: if the user's job is waiting already,
+    that one does the work. (Procrastinate's own retry puts the failed job
+    back in the queue, which a waiting coalesced copy refuses, leaving the
+    failed job `doing` for as long as its worker runs.) A failure that will be
+    retried is logged as `job_retrying`; only the last one is reported.
     """
 
     on: tuple[type[Exception], ...]
     retries: int
     backoff: int
 
-    def strategy(self) -> procrastinate.RetryStrategy:
-        return procrastinate.RetryStrategy(
-            max_attempts=self.retries, exponential_wait=self.backoff, retry_exceptions=self.on
-        )
+    def wait_after(self, error: Exception, attempt: int) -> timedelta | None:
+        """The wait before running again after `error` on run `attempt` (the
+        first is 0), or None if the job doesn't run again."""
+        if not isinstance(error, self.on) or attempt >= self.retries:
+            return None
+        return timedelta(seconds=self.backoff ** (attempt + 1))
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +196,13 @@ async def _defer(
     scoped_to = session_user(db)
     if scoped_to is not None and scoped_to != user_id:
         raise ValueError("A user's session can queue jobs only for that user.")
+    # Procrastinate's schedule_in counts from this process's clock; the
+    # worker compares with the database's.
+    run_at = (
+        None
+        if delay is None
+        else await db.scalar(select(func.clock_timestamp(type_=DateTime(timezone=True)) + delay))
+    )
 
     async def insert(queueing_lock: str | None) -> None:
         # Asking for the connection is what makes SQLAlchemy emit a pending SAVEPOINT.
@@ -197,7 +211,7 @@ async def _defer(
             connection=connection,
             lock=None if per_user_lock is None else f"{user_id}:{per_user_lock}",
             queueing_lock=queueing_lock,
-            schedule_in=None if delay is None else {"seconds": delay.total_seconds()},
+            schedule_at=run_at,
         ).defer_async(user_id=str(user_id), **args)
 
     if not coalesce:
@@ -254,7 +268,6 @@ def user_job(
     stores as JSON and the worker validates again before the job runs.
     """
     model = args
-    strategy = None if retry is None else retry.strategy()
 
     def register(run: Callable[..., Awaitable[None]]) -> UserJob | UserJobWithArgs[Any]:
         async def work(scope: UserScope, stored: object) -> None:
@@ -263,17 +276,46 @@ def user_job(
             else:
                 await run(scope, model.model_validate(stored))
 
-        # `args` is the name the arguments are stored under in the job's row.
+        # `args` is the name the arguments are stored under in the job's row;
+        # `attempt` counts the retries before this run.
         async def task(
-            context: procrastinate.JobContext, *, user_id: str, args: object = None
+            context: procrastinate.JobContext,
+            *,
+            user_id: str,
+            args: object = None,
+            attempt: int = 0,
         ) -> None:
-            scope = UserScope(UUID(user_id), _database(context), _http(context))
+            database = _database(context)
+            scope = UserScope(UUID(user_id), database, _http(context))
             with structlog.contextvars.bound_contextvars(
                 job=name, job_id=context.job.id, user_id=user_id
             ):
-                await _reported(work(scope, args), context.job, strategy)
+                try:
+                    await work(scope, args)
+                except Exception as error:
+                    wait = None if retry is None else retry.wait_after(error, attempt)
+                    if wait is None:
+                        _report(error)
+                        raise
+                    try:
+                        async with database.user_session(scope.user_id) as db:
+                            await _defer(
+                                registered,
+                                name,
+                                per_user_lock,
+                                db,
+                                scope.user_id,
+                                args=({} if args is None else {"args": args})
+                                | {"attempt": attempt + 1},
+                                coalesce=context.job.queueing_lock is not None,
+                                delay=wait,
+                            )
+                    except Exception as queueing_error:
+                        _report(queueing_error)
+                        raise
+                    log.warning("job_retrying", error=type(error).__name__, attempt=attempt + 1)
 
-        registered = queue.task(name=name, pass_context=True, retry=strategy or False)(task)
+        registered = queue.task(name=name, pass_context=True)(task)
         if model is None:
             return UserJob(name=name, per_user_lock=per_user_lock, _task=registered)
         return UserJobWithArgs[Any](name=name, per_user_lock=per_user_lock, _task=registered)
@@ -292,7 +334,7 @@ def system_job(name: str, *, cron: str) -> Callable[[SystemJobFunction], SystemJ
         async def task(context: procrastinate.JobContext, *, timestamp: int) -> None:
             del timestamp  # when the run was due; the job looks at the clock itself
             with structlog.contextvars.bound_contextvars(job=name, job_id=context.job.id):
-                await _reported(run(_database(context)), context.job, None)
+                await _reported(run(_database(context)))
 
         # The queueing lock keeps a backlog, say after the worker was down, from
         # stacking up runs. No lock: a run whose worker died would hold it until
@@ -328,23 +370,19 @@ def _http(context: procrastinate.JobContext) -> httpx2.AsyncClient:
     return http
 
 
-async def _reported(
-    work: Awaitable[None], job: Job, retry: procrastinate.RetryStrategy | None
-) -> None:
-    """Run a job's work; report an exception before Procrastinate marks the job failed.
-
-    A failure that will be retried is only logged: the job isn't broken yet.
-    """
+async def _reported(work: Awaitable[None]) -> None:
+    """Run a job's work; report an exception before Procrastinate marks the job failed."""
     try:
         await work
     except Exception as error:
-        # IDs only, from the bound context; Procrastinate logs the traceback.
-        if retry is not None and retry.get_retry_decision(exception=error, job=job) is not None:
-            log.warning("job_retrying", error=type(error).__name__, attempt=job.attempts + 1)
-            raise
-        log.error("job_failed", error=type(error).__name__)
-        sentry_sdk.capture_exception(error)
+        _report(error)
         raise
+
+
+def _report(error: Exception) -> None:
+    # IDs only, from the bound context; Procrastinate logs the traceback.
+    log.error("job_failed", error=type(error).__name__)
+    sentry_sdk.capture_exception(error)
 
 
 # Periodic per-user work.

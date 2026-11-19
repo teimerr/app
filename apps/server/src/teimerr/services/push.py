@@ -11,12 +11,16 @@ A phone registers its Expo push token for its device session:
 - Signing a session out deletes its token (`teimerr.services.sessions`). An
   expired session's token goes when housekeeping deletes the session.
 
-Sending is a user job. It sends to the devices whose sessions are active, in
-one request to Expo, outside any transaction. A token Expo reports as no
-longer registered is deleted: from its ticket at once, or from its receipt
-15 minutes later (`check_push_receipts`). When Expo is unreachable or busy,
-the job runs again after a growing wait. Other errors are only logged: they
-concern one message, and sending again could reach the other devices twice.
+Sending is a user job. It sends to the devices whose sessions are active
+(the newest 100, what one request to Expo takes), outside any transaction. A
+token Expo reports as no longer registered is deleted: from its ticket at
+once, or from its receipt 15 minutes later (`check_push_receipts`).
+
+Sending runs again after a growing wait only when Expo didn't take the
+request (no connection, 429, 503). When it may have, sending again could
+reach every device twice, so the job fails and is reported, as it is for an
+error on one message's ticket, which is logged. The receipt check only reads,
+so it runs again for either.
 
 A notification carries at most a task title and an ID; the app fetches the
 rest. Logs hold device and receipt IDs, never tokens or notification text.
@@ -29,7 +33,7 @@ from uuid import UUID
 
 import structlog
 from pydantic import BaseModel
-from sqlalchemy import delete, func, select
+from sqlalchemy import Select, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,8 +46,13 @@ from teimerr.services import expo
 TOKEN_PATTERN = r"^Expo(nent)?PushToken\[[^\[\]\s]{1,200}\]$"  # noqa: S105 - a format, not a token
 # Expo has a ticket's receipt about this long after sending.
 RECEIPT_DELAY = timedelta(minutes=15)
+# The most devices of one user a notification goes to: one request to Expo.
+MAX_DEVICES = expo.MAX_MESSAGES
 # Waits of 4 s, 16 s, 1 min, 4 min and 17 min: Expo keeps receipts for 24 hours.
-_EXPO_RETRY = Retry(on=(expo.ExpoUnavailableError,), retries=5, backoff=4)
+_SEND_RETRY = Retry(on=(expo.ExpoUnavailableError,), retries=5, backoff=4)
+_RECEIPTS_RETRY = Retry(
+    on=(expo.ExpoUnavailableError, expo.ExpoNoAnswerError), retries=5, backoff=4
+)
 
 log = structlog.stdlib.get_logger(__name__)
 
@@ -78,10 +87,15 @@ TEST_NOTIFICATION = Notification(
 async def register(db: AsyncSession, *, user_id: UUID, session_id: UUID, token: str) -> None:
     """Store the session's push token. teimerr_system only: the token may move
     here from another user's session."""
-    # Locked, so two registrations of one session take turns.
+    # Locked, so two registrations of one session take turns, and a sign-out
+    # that commits first is seen.
     client = await db.scalar(
         select(DeviceSession.client)
-        .where(DeviceSession.id == session_id, DeviceSession.user_id == user_id)
+        .where(
+            DeviceSession.id == session_id,
+            DeviceSession.user_id == user_id,
+            DeviceSession.active(),
+        )
         .with_for_update()
     )
     if client is None:
@@ -93,23 +107,31 @@ async def register(db: AsyncSession, *, user_id: UUID, session_id: UUID, token: 
     )
     if current == token:
         return
-    moved = await rows_affected(
-        db,
-        delete(PushDevice).where(
-            PushDevice.expo_token == token, PushDevice.session_id != session_id
-        ),
-    )
-    # A new row, not an update: a receipt check still due for the old token
-    # deletes by row ID, and must not delete this one.
+    holder = await db.scalar(select(PushDevice.session_id).where(PushDevice.expo_token == token))
+    # The session's old token goes, and its new one gets a new row: a receipt
+    # check still due for the old token deletes by row ID.
     await db.execute(delete(PushDevice).where(PushDevice.session_id == session_id))
+    new = insert(PushDevice).values(
+        user_id=user_id, session_id=session_id, platform=client, expo_token=token
+    )
+    # Another session holds the token: it moves here. Also when that session
+    # registered it a moment ago, still uncommitted: Postgres waits for it.
     await db.execute(
-        insert(PushDevice)
-        .values(user_id=user_id, session_id=session_id, platform=client, expo_token=token)
-        # Another session took the token at this very moment: it keeps it.
-        .on_conflict_do_nothing()
+        new.on_conflict_do_update(
+            index_elements=[PushDevice.expo_token],
+            set_={
+                "user_id": new.excluded.user_id,
+                "session_id": new.excluded.session_id,
+                "platform": new.excluded.platform,
+                "created_at": func.now(),
+            },
+        )
     )
     log.info(
-        "push_token_registered", session_id=session_id, replaced=current is not None, moved=moved
+        "push_token_registered",
+        session_id=session_id,
+        replaced=current is not None,
+        moved=holder is not None,
     )
 
 
@@ -124,12 +146,7 @@ async def send_test(db: AsyncSession, user_id: UUID) -> int:
 
     Coalesced: taps while one waits to be sent send nothing more.
     """
-    devices = await db.scalar(
-        select(func.count())
-        .select_from(PushDevice)
-        .join(DeviceSession, DeviceSession.id == PushDevice.session_id)
-        .where(DeviceSession.active())
-    )
+    devices = await db.scalar(select(func.count()).select_from(_active_devices().subquery()))
     if devices:
         await send_test_push.defer(db, user_id, coalesce=True)
     return devices or 0
@@ -141,14 +158,7 @@ async def send(user: UserScope, notification: Notification) -> None:
     For user jobs. Raises ExpoUnavailableError for the job to try again later.
     """
     async with user.session() as db:
-        devices = (
-            await db.execute(
-                select(PushDevice.id, PushDevice.expo_token)
-                .join(DeviceSession, DeviceSession.id == PushDevice.session_id)
-                .where(DeviceSession.active())
-                .order_by(PushDevice.id)
-            )
-        ).all()
+        devices = (await db.execute(_active_devices())).all()
     if not devices:
         return
     messages = [
@@ -184,7 +194,8 @@ class Receipts(BaseModel):
 async def check_receipts(user: UserScope, receipts: Receipts) -> None:
     """Delete the tokens whose receipts say they no longer reach a device.
 
-    For user jobs. Raises ExpoUnavailableError for the job to try again later.
+    For user jobs. Raises ExpoUnavailableError or ExpoNoAnswerError for the job
+    to try again later.
     """
     found = await expo.receipts(user.http, list(receipts.devices))
     failed = [
@@ -199,20 +210,32 @@ async def check_receipts(user: UserScope, receipts: Receipts) -> None:
         log.info("push_receipts_missing", missing=missing)
 
 
-@user_job("send_test_push", retry=_EXPO_RETRY)
+@user_job("send_test_push", retry=_SEND_RETRY)
 async def send_test_push(user: UserScope) -> None:
     await send(user, TEST_NOTIFICATION)
 
 
-@user_job("check_push_receipts", args=Receipts, retry=_EXPO_RETRY)
+@user_job("check_push_receipts", args=Receipts, retry=_RECEIPTS_RETRY)
 async def check_push_receipts(user: UserScope, receipts: Receipts) -> None:
     await check_receipts(user, receipts)
 
 
+def _active_devices() -> Select[UUID, str]:
+    """The devices of the session's user whose sessions are active, newest first."""
+    return (
+        select(PushDevice.id, PushDevice.expo_token)
+        .join(DeviceSession, DeviceSession.id == PushDevice.session_id)
+        .where(DeviceSession.active())
+        .order_by(PushDevice.id.desc())
+        .limit(MAX_DEVICES)
+    )
+
+
 async def _not_delivered(db: AsyncSession, failed: list[tuple[UUID, str]], *, source: str) -> None:
+    gone = [device_id for device_id, error in failed if error == expo.DEVICE_NOT_REGISTERED]
+    if gone:
+        await db.execute(delete(PushDevice).where(PushDevice.id.in_(gone)))
+        log.info("push_tokens_expired", devices=gone, source=source)
     for device_id, error in failed:
-        if error == expo.DEVICE_NOT_REGISTERED:
-            await db.execute(delete(PushDevice).where(PushDevice.id == device_id))
-            log.info("push_token_expired", device_id=device_id, source=source)
-        else:
+        if error != expo.DEVICE_NOT_REGISTERED:
             log.warning("push_not_delivered", device_id=device_id, error=error, source=source)

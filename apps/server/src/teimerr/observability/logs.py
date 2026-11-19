@@ -73,10 +73,15 @@ def configure_logging(
 
 
 def _json_value(value: object) -> object:
-    """IDs as the plain string a search for them finds, not `UUID('…')`."""
+    """IDs as the plain string a search for them finds, not `UUID('…')`.
+
+    Anything else JSON can't hold goes as structlog's own fallback would: its
+    `__structlog__()`, or its repr.
+    """
     if isinstance(value, UUID):
         return str(value)
-    return repr(value)
+    to_log = getattr(value, "__structlog__", None)
+    return to_log() if callable(to_log) else repr(value)
 
 
 def _console_exception(sio: TextIO, exc_info: ExcInfo) -> None:

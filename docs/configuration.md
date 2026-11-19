@@ -57,7 +57,7 @@ With `SIGNUP_MODE=invite`, admins create invite links in the app. Each link work
 
 The worker sends notifications to the iOS and Android apps through Expo's push service, which relays them to Apple and Google. There is nothing to set up: every Teimerr server uses Expo's public API, without credentials. The worker needs outbound HTTPS to `exp.host`.
 
-Notifications carry at most a task title and an ID. A phone registers its push token when the app starts; signing the phone out removes it. When Expo is unreachable, the worker tries again after 4 seconds, then 16 seconds, 1 minute, 4 minutes and 17 minutes, and then gives up on that notification.
+Notifications carry at most a task title and an ID. A phone registers its push token when the app starts; signing the phone out removes it. When Expo can't be reached or answers that it is busy, the worker tries again after 4 seconds, then 16 seconds, 1 minute, 4 minutes and 17 minutes, and then gives up on that notification. When Expo may have taken a notification but its answer never arrived, the worker doesn't send it again, so no phone gets it twice; the job fails and is reported.
 
 ## Changing the secret key
 
