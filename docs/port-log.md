@@ -8,6 +8,7 @@ Status is one of: not started, in progress, done.
 | --- | --- | --- | --- | --- |
 | Live updates | 0.5 | `events/bus.py`, `api/events.py` | done | Postgres NOTIFY on commit and one LISTEN connection per web process, instead of in-process queues; one stream per device session, closed when the session ends; `ready` and `heartbeat` events; IDs only. |
 | Background loops | 0.5 | `cron.py` | done | Procrastinate jobs in a worker process instead of asyncio loops in the web process; periodic per-user work through the fan-out, with per-user locks and coalescing. No pause switch (`state.auto_poll_enabled`). The loops themselves are ported with their features in Phases 1 and 2. |
+| Push transport | 0.6 | `services/notifications/push.py`, `services/notifications/ntfy.py` | done | Expo, to each device a user registered, instead of Home Assistant or ntfy to one phone. A user job with retries instead of fire-and-forget in the caller; tokens Expo reports as gone are deleted. Titles and bodies are never logged (007 logged titles). |
 | Task close, dismiss, reopen | 1.1 | `services/task/close.py` | not started | Status lives on the task, not on its latest input; closed tasks are kept instead of deleted. |
 | Recurrence | 1.1 | `services/task/recur.py`, `tests/test_recurrence.py` | not started | Repeat rules stored as RRULE strings (python-dateutil). |
 | Correction feedback | 1.1 | `task_overrides` | not started | Becomes `task_feedback`, written whenever a user changes a field the agent set. |
@@ -19,3 +20,4 @@ Status is one of: not started, in progress, done.
 | Calendar writes | 2.4 | `services/calendar/events.py`, `_apply` in `services/plan/replan.py` | not started | All writes go to the app's own calendar, with event IDs derived from the task. |
 | Planner | 2.5 | `services/plan/solver.py`, `services/plan/features.py` | not started | No commute routing; preferred hours from each user's working hours. |
 | Missed-slot replan | 2.5 | `_replan_missed` in `services/plan/cue.py` | not started | Per-user jobs with `coalesce` and `per_user_lock` instead of module globals. |
+| Notifications: ledger, tags, actions, clearing | 4 | `services/notifications/notify.py`, `messages.py`, `reconcile.py`, `settle.py`, `db/models/notification.py` | not started | |
