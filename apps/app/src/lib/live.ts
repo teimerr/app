@@ -6,7 +6,7 @@ import { AppState, Platform } from 'react-native';
 
 import { SignedOutError } from './errors';
 import type { Session } from './session';
-import { KEYS } from './keys';
+import { KEYS, SERVER_DATA } from './keys';
 
 /**
  * Live updates: the server's event stream (`GET /api/v1/events`, decision
@@ -45,7 +45,8 @@ export function useLiveUpdates(session: Session | null): void {
 function apply(queryClient: QueryClient, event: LiveEvent): void {
   switch (event.type) {
     case 'ready':
-      void queryClient.invalidateQueries();
+      // What the server holds; not the app's own state, such as push registration.
+      for (const queryKey of SERVER_DATA) void queryClient.invalidateQueries({ queryKey });
       return;
     case 'changed':
       if (event.resource === 'task') void queryClient.invalidateQueries({ queryKey: KEYS.tasks });
@@ -70,11 +71,15 @@ function follow(session: Session, onEvent: (event: LiveEvent) => void): () => vo
         onEvent(event);
       }).catch((error: unknown) => (error instanceof SignedOutError ? 'signed-out' : 'failed'));
       if (stopped || opened === 'signed-out') return;
-      if (opened !== 'refreshed') {
-        const delay = Math.min(BACKOFF_FIRST_MS * 2 ** failures, BACKOFF_MAX_MS);
-        failures += 1;
-        await new Promise((resolve) => setTimeout(resolve, delay * (0.5 + Math.random() / 2)));
+      // A token that just expired is refreshed and the stream reopened at
+      // once; a stream that keeps refusing fresh tokens waits like any failure.
+      if (opened === 'refreshed' && failures === 0) {
+        failures = 1;
+        continue;
       }
+      const delay = Math.min(BACKOFF_FIRST_MS * 2 ** failures, BACKOFF_MAX_MS);
+      failures += 1;
+      await new Promise((resolve) => setTimeout(resolve, delay * (0.5 + Math.random() / 2)));
     }
   };
   void run();

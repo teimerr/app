@@ -64,3 +64,46 @@ test('people see only their own tasks', async ({ page, browser }) => {
   await expect(other.getByText('No tasks yet. Add one above.')).toBeVisible();
   await other.close();
 });
+
+test.describe('a server that is out of reach while the browser is online', () => {
+  // The aborted requests, as the browser reports them.
+  test.use({ allowedBrowserErrors: [/net::ERR_FAILED/] });
+
+  test('keeps the change until the server answers again', async ({ page }) => {
+    await signUp(page);
+    const outage = (route: { abort: () => Promise<void> }) => route.abort();
+    await page.route('**/api/v1/tasks', outage);
+    await page.route('**/healthz', outage);
+
+    await page.getByLabel('New task').fill('Sent after the outage');
+    await page.getByLabel('New task').press('Enter');
+    await expect(page.getByText(/server can’t be reached/)).toBeVisible();
+    await expect(page.getByText('Waiting to sync')).toHaveCount(1);
+    await page.unroute('**/api/v1/tasks', outage);
+    await page.unroute('**/healthz', outage);
+
+    // The app asks the server's health check until it answers, then sends.
+    await expect(page.getByText('Waiting to sync')).toHaveCount(0, { timeout: 15_000 });
+    await page.reload();
+    await expect(page.getByRole('checkbox', { name: 'Sent after the outage' })).toBeVisible();
+  });
+});
+
+test('a change still waiting its turn survives a reload', async ({ page }) => {
+  await signUp(page);
+  // Hold each create a moment, so the completion below queues behind it.
+  await page.route('**/api/v1/tasks', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await route.continue().catch(() => undefined); // the reload may have cancelled it
+  });
+
+  await page.getByLabel('New task').fill('Done before the reload');
+  await page.getByLabel('New task').press('Enter');
+  await page.getByRole('checkbox', { name: 'Done before the reload' }).click();
+  await page.reload();
+
+  await expect(page.getByText('Waiting to sync')).toHaveCount(0, { timeout: 10_000 });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: 'Done before the reload' })).toBeChecked();
+});

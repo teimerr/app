@@ -62,3 +62,26 @@ test('deleting the account removes it, after a confirmation', async ({ page }) =
   await chooseGoogleAccount(page, account);
   await expect(page.getByRole('alert')).toHaveText(/invite-only/);
 });
+
+test.describe('signing out after a reload', () => {
+  // The spent refresh cookie, replayed below, is refused.
+  test.use({ allowedBrowserErrors: [failedRequest(400)] });
+
+  test('ends the session on the server, not only in the tab', async ({ page, context }) => {
+    await signUp(page);
+    await page.reload();
+    const cookie = (await context.cookies()).find((each) => each.name === 'teimerr_refresh');
+    expect(cookie).toBeDefined();
+
+    await page.getByRole('link', { name: 'Account' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Teimerr' })).toBeVisible();
+
+    const replay = await page.request.post('/oauth/token', {
+      form: { grant_type: 'refresh_token', client_id: 'teimerr-web' },
+      headers: { Cookie: `teimerr_refresh=${cookie?.value ?? ''}` },
+    });
+    expect(replay.status()).toBe(400);
+    expect(((await replay.json()) as { error: string }).error).toBe('invalid_grant');
+  });
+});

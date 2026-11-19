@@ -1,6 +1,7 @@
 import { createApiClient } from '@teimerr/api-client';
 
 import { unwrap } from './api';
+import { tabStorage } from './browser';
 import type { components } from '@teimerr/api-client';
 
 export type SetupInfo = components['schemas']['SetupInfo'];
@@ -16,8 +17,8 @@ export type SetupProgress = { code: string; info: SetupInfo; clientId: string };
 const KEY = 'teimerr.setup';
 
 export function loadSetupProgress(): SetupProgress | null {
+  const raw = tabStorage.get(KEY);
   try {
-    const raw = sessionStorage.getItem(KEY);
     return raw === null ? null : (JSON.parse(raw) as SetupProgress);
   } catch {
     return null;
@@ -25,8 +26,8 @@ export function loadSetupProgress(): SetupProgress | null {
 }
 
 export function saveSetupProgress(progress: SetupProgress | null): void {
-  if (progress === null) sessionStorage.removeItem(KEY);
-  else sessionStorage.setItem(KEY, JSON.stringify(progress));
+  if (progress === null) tabStorage.remove(KEY);
+  else tabStorage.set(KEY, JSON.stringify(progress));
 }
 
 /** The setup API needs no session: the code is the credential. */

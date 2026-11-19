@@ -164,7 +164,7 @@ function ProviderStep({
   const [clientId, setClientId] = useState(progress.clientId);
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
   const [missing, setMissing] = useState(false);
 
   if (provider === undefined) {
@@ -209,11 +209,18 @@ function ProviderStep({
           <Button
             variant="ghost"
             size="sm"
-            onPress={() => void shareLink(provider.redirect_uri).then(() => setCopied(true))}
+            onPress={() =>
+              void shareLink(provider.redirect_uri).then((how) =>
+                setCopied(how === 'failed' ? 'failed' : 'copied'),
+              )
+            }
           >
-            <Text>{copied ? 'Copied' : 'Copy'}</Text>
+            <Text>{copied === 'copied' ? 'Copied' : 'Copy'}</Text>
           </Button>
         </View>
+        {copied === 'failed' ? (
+          <Notice>This browser won’t copy here. Select the address above and copy it.</Notice>
+        ) : null}
       </View>
       <Field
         label="Client ID"

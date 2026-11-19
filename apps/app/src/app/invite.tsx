@@ -1,5 +1,5 @@
 import { encodeQuery, normalizeServerUrl, type LoginMethod } from '@teimerr/core';
-import { Link, useLocalSearchParams } from 'expo-router';
+import { Link, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Platform, View } from 'react-native';
 
@@ -42,7 +42,9 @@ export default function Invite() {
     setBusy(method);
     setError(null);
     try {
-      await signIn({ server, method, invite: code }, 'invite');
+      if ((await signIn({ server, method, invite: code }, 'invite')) === 'signed-in') {
+        router.replace('/tasks');
+      }
     } catch (cause) {
       setError(messageFor(cause));
     } finally {

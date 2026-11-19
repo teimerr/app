@@ -10,10 +10,10 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
-import type { Task } from '@/lib/api';
+import type { ApiClient, Task } from '@/lib/api';
 import { useSession } from '@/lib/auth';
 import { messageFor } from '@/lib/errors';
-import { useAddTask, useSetTaskStatus, useTasks, useWaitingTaskIds } from '@/lib/tasks';
+import { useAddTask, useFailedTaskChange, useSetTaskStatus, useTaskList } from '@/lib/tasks';
 import { useOnline } from '@/lib/use-online';
 import { cn } from '@/lib/utils';
 
@@ -26,13 +26,13 @@ export default function Tasks() {
   return <TaskList api={session.api} />;
 }
 
-function TaskList({ api }: { api: Parameters<typeof useTasks>[0] }) {
-  const tasks = useTasks(api);
+function TaskList({ api }: { api: ApiClient }) {
+  const { tasks, waiting, error } = useTaskList(api);
   const online = useOnline();
-  const waiting = useWaitingTaskIds();
-  const { mutate: setStatus } = useSetTaskStatus();
-  const open = tasks.data?.filter((task) => task.status === 'open') ?? [];
-  const done = tasks.data?.filter((task) => task.status === 'done') ?? [];
+  const setStatus = useSetTaskStatus();
+  const failed = useFailedTaskChange();
+  const open = tasks?.filter((task) => task.status === 'open') ?? [];
+  const done = tasks?.filter((task) => task.status === 'done') ?? [];
 
   return (
     <Screen
@@ -46,16 +46,19 @@ function TaskList({ api }: { api: Parameters<typeof useTasks>[0] }) {
       }
     >
       {!online ? (
-        <Notice>You’re offline. Changes are kept here and sent when you’re back online.</Notice>
+        <Notice>You’re offline, or the server can’t be reached. Changes are kept here and sent once it can.</Notice>
+      ) : null}
+      {failed !== null ? (
+        <Notice tone="error">{`A change wasn’t saved: ${messageFor(failed)}`}</Notice>
       ) : null}
       <NewTask />
-      {tasks.data === undefined ? (
-        tasks.error !== null ? (
-          <Notice tone="error">{messageFor(tasks.error)}</Notice>
+      {tasks === undefined ? (
+        error !== null ? (
+          <Notice tone="error">{messageFor(error)}</Notice>
         ) : (
           <Spinner label="Loading tasks…" />
         )
-      ) : tasks.data.length === 0 ? (
+      ) : tasks.length === 0 ? (
         <Text className="text-muted-foreground">No tasks yet. Add one above.</Text>
       ) : (
         <View role="list" aria-label="Tasks" className="gap-1">
@@ -64,9 +67,7 @@ function TaskList({ api }: { api: Parameters<typeof useTasks>[0] }) {
               key={task.id}
               task={task}
               waiting={waiting.has(task.id)}
-              onToggle={() =>
-                setStatus({ id: task.id, status: task.status === 'open' ? 'done' : 'open' })
-              }
+              onToggle={() => setStatus({ id: task.id, status: task.status === 'open' ? 'done' : 'open' })}
             />
           ))}
         </View>
@@ -77,7 +78,7 @@ function TaskList({ api }: { api: Parameters<typeof useTasks>[0] }) {
 
 function NewTask() {
   const [title, setTitle] = useState('');
-  const { add } = useAddTask();
+  const add = useAddTask();
   const submit = () => {
     const trimmed = title.trim();
     if (trimmed === '') return;

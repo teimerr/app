@@ -14,7 +14,7 @@ import { KEYS } from '@/lib/keys';
 import { useLiveUpdates } from '@/lib/live';
 import { watchConnectivity } from '@/lib/online';
 import { registerForPush } from '@/lib/push';
-import { PERSIST_MAX_AGE_MS, persister, queryClient } from '@/lib/query';
+import { PERSIST_MAX_AGE_MS, persister, queryClient, shouldKeepMutation } from '@/lib/query';
 import { useServerCheck } from '@/lib/server-info';
 import { NAV_THEME, useColors } from '@/lib/theme';
 
@@ -32,6 +32,7 @@ function RootLayout() {
           dehydrateOptions: {
             shouldDehydrateQuery: (query) =>
               query.meta?.['persist'] !== false && defaultShouldDehydrateQuery(query),
+            shouldDehydrateMutation: shouldKeepMutation,
           },
         }}
       >

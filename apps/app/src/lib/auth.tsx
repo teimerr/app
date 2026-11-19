@@ -2,6 +2,7 @@ import { useIsRestoring, useQueryClient } from '@tanstack/react-query';
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 
+import { isReturningFromSignIn, leaveFor } from './browser';
 import { deviceName } from './device-name';
 import { stopReportingErrors } from './error-reporting';
 import { OAuthError } from './errors';
@@ -11,7 +12,7 @@ import { clearCache } from './query';
 import { webServer } from './server-info';
 import { Session } from './session';
 import { registerTaskMutations } from './tasks';
-import { loadSession } from './token-store';
+import { clearSession, loadSession } from './token-store';
 
 export type AuthState =
   | { status: 'loading' }
@@ -97,7 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const restore = async () => {
       // On the web, /auth is finishing a sign-in; it starts the session itself.
-      if (Platform.OS === 'web' && window.location.pathname === '/auth') return;
+      if (isReturningFromSignIn()) return;
       const stored = await loadSession();
       if (cancelled) return;
       if (stored === null || (Platform.OS === 'web' && stored.server !== webServer())) {
@@ -109,7 +110,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const session: Session = new Session(stored.server, stored.refreshToken, () => ended(session));
       begin(session);
     };
-    void restore();
+    restore().catch(() => {
+      // Secure storage can fail to read, such as after Android restores a
+      // backup without its keys. Start signed out rather than wait forever.
+      void clearSession().catch(() => undefined);
+      if (!cancelled) signedOutUnlessStarted();
+    });
     return () => {
       cancelled = true;
     };
@@ -135,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         from,
         ...(request.invite === undefined ? {} : { invite: request.invite }),
       });
-      window.location.assign(url);
+      leaveFor(url);
       // The tab is leaving for the login provider.
       return new Promise<never>(() => undefined);
     }

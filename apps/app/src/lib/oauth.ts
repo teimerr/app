@@ -3,6 +3,7 @@ import { AuthRequest, CodeChallengeMethod, type AuthDiscoveryDocument } from 'ex
 import { Platform } from 'react-native';
 
 import { OAuthError, OfflineError } from './errors';
+import { readTokenAnswer } from './token-response';
 
 /**
  * Talking to a Teimerr server's OAuth endpoints (decision 0019): the app is a
@@ -74,17 +75,19 @@ async function tokenRequest(server: string, form: Record<string, string | undefi
   } catch {
     throw new OfflineError();
   }
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok || !isTokenBody(body)) {
-    if (response.status >= 500 || response.status === 429) throw new OfflineError();
-    const error = isErrorBody(body) ? body : { error: 'invalid_response' };
-    throw new OAuthError(error.error, error.error_description);
+  const answer = readTokenAnswer(response.status, await response.json().catch(() => null));
+  switch (answer.kind) {
+    case 'tokens':
+      return {
+        accessToken: answer.body.access_token,
+        expiresIn: answer.body.expires_in,
+        refreshToken: answer.body.refresh_token,
+      };
+    case 'refused':
+      throw new OAuthError(answer.error, answer.description);
+    case 'unavailable':
+      throw new OfflineError();
   }
-  return {
-    accessToken: body.access_token,
-    expiresIn: body.expires_in,
-    refreshToken: body.refresh_token,
-  };
 }
 
 /** Swap the one-time code from the redirect for tokens. */
@@ -118,25 +121,4 @@ export async function revokeToken(server: string, token: string): Promise<void> 
   } catch {
     // Offline: the session expires on the server when it isn't refreshed.
   }
-}
-
-type TokenBody = { access_token: string; expires_in: number; refresh_token?: string };
-
-function isTokenBody(body: unknown): body is TokenBody {
-  if (typeof body !== 'object' || body === null) return false;
-  const fields = body as Record<string, unknown>;
-  return (
-    typeof fields['access_token'] === 'string' &&
-    typeof fields['expires_in'] === 'number' &&
-    (fields['refresh_token'] === undefined || typeof fields['refresh_token'] === 'string')
-  );
-}
-
-function isErrorBody(body: unknown): body is { error: string; error_description?: string } {
-  if (typeof body !== 'object' || body === null) return false;
-  const fields = body as Record<string, unknown>;
-  return (
-    typeof fields['error'] === 'string' &&
-    (fields['error_description'] === undefined || typeof fields['error_description'] === 'string')
-  );
 }

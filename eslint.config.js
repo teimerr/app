@@ -67,6 +67,15 @@ const phoneGlobals = [
   },
 ];
 
+// The app's phone code runs without a browser. Web code goes in a .web.ts file
+// next to the phone version (CLAUDE.md), such as src/lib/browser.web.ts.
+const browserGlobals = ['window', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage'].map(
+  (name) => ({
+    name,
+    message: `${name} exists only in browsers. Put web code in a .web.ts file next to the phone version, as src/lib/browser.web.ts does.`,
+  }),
+);
+
 module.exports = defineConfig([
   includeIgnoreFile(path.join(__dirname, '.gitignore')),
   { ignores: ['**/packages/api-client/src/schema.ts'] },
@@ -105,6 +114,13 @@ module.exports = defineConfig([
     rules: {
       'no-restricted-globals': ['error', ...phoneGlobals],
       'no-restricted-syntax': ['error', ...projectSyntaxRules, ...themeSyntaxRules],
+    },
+  },
+  {
+    files: ['**/apps/app/src/**/*.ts', '**/apps/app/src/**/*.tsx'],
+    ignores: ['**/*.web.ts', '**/*.web.tsx', '**/*.test.ts', '**/*.test.tsx'],
+    rules: {
+      'no-restricted-globals': ['error', ...phoneGlobals, ...browserGlobals],
     },
   },
   {

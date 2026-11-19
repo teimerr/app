@@ -12,6 +12,8 @@ import { Platform } from 'react-native';
 
 import type { ServerInfo } from './api';
 
+export { webServer } from './browser';
+
 /** This app's version, which servers compare with their `min_app_version`. */
 export const APP_VERSION = Constants.expoConfig?.version ?? '0.0.0';
 
@@ -21,11 +23,6 @@ const TIMEOUT_MS = 10_000;
 export type ServerCheck =
   | { ok: true; server: string; info: ServerInfo; methods: LoginMethod[] }
   | { ok: false; problem: string };
-
-/** The web app belongs to the server that serves it. */
-export function webServer(): string {
-  return typeof window === 'undefined' ? '' : window.location.origin;
-}
 
 /** GET /api/server-info, or a problem a person can act on. */
 export async function checkServer(server: string): Promise<ServerCheck> {

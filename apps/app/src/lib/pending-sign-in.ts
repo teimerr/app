@@ -1,3 +1,5 @@
+import { tabStorage } from './browser';
+
 /**
  * A web sign-in in progress. The tab leaves for the login provider and comes
  * back to /auth, so what /auth needs to finish waits in sessionStorage, which
@@ -16,13 +18,13 @@ export type PendingSignIn = {
 const KEY = 'teimerr.pending-sign-in';
 
 export function savePendingSignIn(pending: PendingSignIn): void {
-  sessionStorage.setItem(KEY, JSON.stringify(pending));
+  tabStorage.set(KEY, JSON.stringify(pending));
 }
 
 /** The sign-in in progress, removed so a reload can't finish it twice. */
 export function takePendingSignIn(): PendingSignIn | null {
-  const raw = sessionStorage.getItem(KEY);
-  sessionStorage.removeItem(KEY);
+  const raw = tabStorage.get(KEY);
+  tabStorage.remove(KEY);
   if (raw === null) return null;
   try {
     const pending = JSON.parse(raw) as Partial<PendingSignIn>;

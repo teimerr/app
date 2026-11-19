@@ -1,5 +1,5 @@
-import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, type Mutation } from '@tanstack/react-query';
+import type { PersistedClient, Persister } from '@tanstack/react-query-persist-client';
 
 import { ApiProblemError, OfflineError, SignedOutError } from './errors';
 import { STORAGE_KEYS, storage } from './storage';
@@ -21,7 +21,10 @@ export const queryClient = new QueryClient({
       retry: (failures, error) => failures < 3 && isWorthRetrying(error),
     },
     mutations: {
-      retry: (failures, error) => failures < 3 && error instanceof OfflineError,
+      // Out of reach counts as offline (`serverUnreachable`): the change
+      // pauses until the server answers, however long that takes. Any other
+      // error fails it.
+      retry: (_failures, error) => error instanceof OfflineError,
     },
   },
 });
@@ -32,18 +35,53 @@ function isWorthRetrying(error: unknown): boolean {
   return true;
 }
 
-export const persister = createAsyncStoragePersister({
-  key: STORAGE_KEYS.queryCache,
-  storage: {
-    getItem: (key) => storage.getString(key) ?? null,
-    setItem: (key, value) => storage.set(key, value),
-    removeItem: (key) => {
-      storage.remove(key);
-    },
+/**
+ * Kept on the device at every change, written at once: MMKV and localStorage
+ * are synchronous, so a change is saved within the tap that made it, before
+ * the app can be closed or the tab reloaded. Every change still on its way is
+ * kept, marked paused, so it resumes when the app opens again, whether it was
+ * waiting for the network, for the change before it, or already sent: the
+ * task requests are safe to repeat (a create carries its own ID).
+ *
+ * This writes the whole cache on each change, which is cheap at Phase 0's
+ * size; a larger cache would write queries less often than changes.
+ */
+export const persister: Persister = {
+  persistClient: (client) => {
+    storage.set(STORAGE_KEYS.queryCache, JSON.stringify(resumable(client)));
   },
-});
+  restoreClient: () => {
+    const saved = storage.getString(STORAGE_KEYS.queryCache);
+    try {
+      return saved === undefined ? undefined : (JSON.parse(saved) as PersistedClient);
+    } catch {
+      return undefined;
+    }
+  },
+  removeClient: () => {
+    storage.remove(STORAGE_KEYS.queryCache);
+  },
+};
 
 export const PERSIST_MAX_AGE_MS = WEEK_MS;
+
+/** Which changes to keep: all still on their way (see `persister`). */
+export function shouldKeepMutation(mutation: Mutation): boolean {
+  return mutation.state.status === 'pending';
+}
+
+function resumable(client: PersistedClient): PersistedClient {
+  return {
+    ...client,
+    clientState: {
+      ...client.clientState,
+      mutations: client.clientState.mutations.map((mutation) => ({
+        ...mutation,
+        state: { ...mutation.state, isPaused: true },
+      })),
+    },
+  };
+}
 
 /** Forget everything of the account that was signed in. */
 export async function clearCache(): Promise<void> {

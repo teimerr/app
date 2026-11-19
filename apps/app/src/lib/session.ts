@@ -1,8 +1,10 @@
 import { createApiClient, type ApiClient } from '@teimerr/api-client';
 import { Platform } from 'react-native';
 
+import { oneTabAtATime } from './browser';
 import { OAuthError, OfflineError, SignedOutError } from './errors';
 import { refreshTokens, revokeToken, type Tokens } from './oauth';
+import { serverUnreachable } from './reachability';
 import { clearSession, saveSession } from './token-store';
 
 // Refresh this long before the access token expires, so requests don't race its end.
@@ -64,7 +66,11 @@ export class Session {
 
   /** Sign out here and on the server. */
   async signOut(): Promise<void> {
-    const token = Platform.OS === 'web' ? this.access?.token : this.refreshToken;
+    // The web app can't send its refresh token (a cookie for /oauth/token
+    // only), so it revokes the session with an access token, fetched if
+    // needed. Offline, the session stays on the server until it expires.
+    const token =
+      Platform.OS === 'web' ? await this.accessToken().catch(() => undefined) : this.refreshToken;
     this.end();
     if (token !== undefined) await revokeToken(this.server, token);
     await clearSession();
@@ -83,7 +89,9 @@ export class Session {
     try {
       tokens = await acrossTabs(() => refreshTokens(this.server, this.refreshToken));
     } catch (error) {
-      if (!(error instanceof OAuthError)) throw error;
+      // invalid_grant: the refresh token is spent or its session ended. Any
+      // other answer leaves the session for a later try.
+      if (!(error instanceof OAuthError) || error.code !== 'invalid_grant') throw error;
       await clearSession();
       this.end();
       throw new SignedOutError();
@@ -103,13 +111,18 @@ export class Session {
   }
 
   private async authorizedFetch(request: Request): Promise<Response> {
-    const retry = request.clone();
-    request.headers.set('Authorization', `Bearer ${await this.accessToken()}`);
-    const response = await send(request);
-    if (response.status !== 401 || this.ended) return response;
-    // The token was refused before it expired: the session may have ended.
-    retry.headers.set('Authorization', `Bearer ${await this.refresh()}`);
-    return send(retry);
+    try {
+      const retry = request.clone();
+      request.headers.set('Authorization', `Bearer ${await this.accessToken()}`);
+      const response = await send(request);
+      if (response.status !== 401 || this.ended) return response;
+      // The token was refused before it expired: the session may have ended.
+      retry.headers.set('Authorization', `Bearer ${await this.refresh()}`);
+      return await send(retry);
+    } catch (error) {
+      if (error instanceof OfflineError) serverUnreachable(this.server);
+      throw error;
+    }
   }
 }
 
@@ -124,15 +137,13 @@ async function send(request: Request): Promise<Response> {
 /**
  * Web tabs share one refresh cookie, and each refresh replaces it. A tab that
  * refreshes with a cookie another tab just used is refused, though the
- * session is fine. Web Locks run the tabs' refreshes one after another; where
- * they're missing, a refused refresh is tried once more with the new cookie.
+ * session is fine. Tabs refresh one after another; where the browser can't
+ * arrange that, a refused refresh is tried once more with the new cookie.
  */
 async function acrossTabs(refresh: () => Promise<Tokens>): Promise<Tokens> {
   if (Platform.OS !== 'web') return refresh();
-  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  if (locks !== undefined) return locks.request('teimerr-refresh', refresh);
   try {
-    return await refresh();
+    return await oneTabAtATime('teimerr-refresh', refresh);
   } catch (error) {
     if (!(error instanceof OAuthError)) throw error;
     await new Promise((resolve) => setTimeout(resolve, WEB_RACE_RETRY_MS));

@@ -234,7 +234,15 @@ function Admin({ api }: { api: ApiClient }) {
               size="sm"
               onPress={() => {
                 const { url } = create.data;
-                void shareLink(url).then((how) => setShared(how === 'copied' ? 'Copied.' : null));
+                void shareLink(url).then((how) =>
+                  setShared(
+                    how === 'copied'
+                      ? 'Copied.'
+                      : how === 'failed'
+                        ? 'This browser won’t copy here. Select the link above and copy it.'
+                        : null,
+                  ),
+                );
               }}
             >
               <Text>{Platform.OS === 'web' ? 'Copy link' : 'Share link'}</Text>
