@@ -111,7 +111,12 @@ def test_every_user_table_has_a_row_factory(migrated_database_url: str) -> None:
 async def test_the_owner_sees_their_row(database: Database, table: str, alice: UUID) -> None:
     row = await _add_row(database, table, alice)
 
-    assert await _visible(database, alice, table, row) == 1
+    if await _app_may(database, "SELECT", table):
+        assert await _visible(database, alice, table, row) == 1
+    else:
+        # Only the login flow reads it (refresh tokens, codes).
+        with _denied():
+            await _visible(database, alice, table, row)
 
 
 async def test_another_user_sees_nothing(
@@ -119,6 +124,10 @@ async def test_another_user_sees_nothing(
 ) -> None:
     row = await _add_row(database, table, alice)
 
+    if not await _app_may(database, "SELECT", table):
+        with _denied():
+            await _visible(database, bob, table, row)
+        return
     assert await _visible(database, bob, table, row) == 0
     async with database.user_session(bob) as session:
         everything = await session.scalar(

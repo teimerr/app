@@ -18,6 +18,8 @@ WITHOUT_USER_ID = {
     "users": "the user itself: teimerr_app's policy matches id = app_user_id()",
     "login_providers": "instance settings: teimerr_app has no policy and no privileges",
     "invites": "instance-wide: teimerr_app's policy matches only for admins",
+    "setup_codes": "instance settings: teimerr_app has no policy and no privileges",
+    "rate_limits": "keyed hashes of addresses: teimerr_app has no policy and no privileges",
 }
 # Alembic's bookkeeping. teimerr_app has no privileges on it.
 OUTSIDE_THE_APP = {"alembic_version"}
@@ -37,6 +39,7 @@ APP_PRIVILEGES = {
     "invites": {"SELECT", "INSERT", "DELETE"},
     # Sessions are made and refreshed by the login flow; a user may revoke one.
     "device_sessions": {"SELECT", "UPDATE (revoked_at)"},
+    # refresh_tokens and oauth_codes: nothing. Only the login flow reads or writes them.
     "push_devices": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "tasks": {"SELECT", "INSERT", "UPDATE", "DELETE"},
 }

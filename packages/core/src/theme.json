@@ -1,0 +1,7 @@
+{
+  "webFontFamily": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif",
+  "colors": {
+    "light": { "background": "#ffffff", "text": "#1c1c1e", "muted": "#6c6c70" },
+    "dark": { "background": "#000000", "text": "#f2f2f7", "muted": "#98989f" }
+  }
+}

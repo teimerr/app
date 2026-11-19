@@ -25,14 +25,20 @@ MAY_IMPORT: dict[str, set[str]] = {
     "teimerr.settings": set(),
     "teimerr.observability": BASE,
     "teimerr.db": BASE,
-    "teimerr.web": BASE | {"teimerr.observability", "teimerr.db"},
-    "teimerr.cli": BASE | {"teimerr.observability", "teimerr.db", "teimerr.web"},
+    "teimerr.services": BASE | {"teimerr.observability", "teimerr.db"},
+    "teimerr.web": BASE | {"teimerr.observability", "teimerr.db", "teimerr.services"},
+    "teimerr.cli": BASE
+    | {"teimerr.observability", "teimerr.db", "teimerr.services", "teimerr.web"},
     "teimerr.__main__": {"teimerr.cli"},
 }
 
 # Only the web app speaks HTTP. Everything else takes and returns plain values
 # and raises its own exceptions, which `teimerr.web` turns into responses.
 WEB_FRAMEWORKS = {"fastapi", "starlette"}
+
+# authlib's types are partial and its server core is synchronous; one package
+# adapts it, so the rest of the server never sees either (decision 0019).
+AUTHLIB_ADAPTER = "teimerr.web.oauth"
 
 
 def _module_name(path: Path) -> str:
@@ -107,4 +113,19 @@ def test_only_the_web_app_imports_http_frameworks() -> None:
         "Only teimerr.web imports FastAPI or Starlette. Return plain values and raise "
         "your own exceptions, and let teimerr.web turn them into responses:\n"
         + "\n".join(offenders)
+    )
+
+
+def test_only_the_oauth_package_imports_authlib() -> None:
+    offenders = [
+        f"{_location(path, line)}: {imported}"
+        for path, module in _MODULES.items()
+        if module != AUTHLIB_ADAPTER and not module.startswith(f"{AUTHLIB_ADAPTER}.")
+        for line, imported in _imports(path)
+        if imported.split(".")[0] == "authlib"
+    ]
+
+    assert offenders == [], (
+        f"Only {AUTHLIB_ADAPTER} imports authlib. Add what you need to its server or "
+        "providers module and call that instead:\n" + "\n".join(offenders)
     )

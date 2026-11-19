@@ -1,6 +1,6 @@
 # 0004. Login with Google, Apple or OIDC, no local passwords
 
-- Status: accepted; where OAuth clients are configured is superseded by [0015](0015-login-providers-in-the-ui.md)
+- Status: accepted; where OAuth clients are configured is superseded by [0015](0015-login-providers-in-the-ui.md), and the library use by [0019](0019-authlib-for-both-oauth-roles.md)
 - Date: 2026-11-18
 
 ## Context

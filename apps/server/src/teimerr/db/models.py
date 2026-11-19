@@ -48,6 +48,7 @@ type IdentityProvider = Literal["google", "apple", "oidc"]
 type Client = Literal["ios", "android", "web"]
 type PushPlatform = Literal["ios", "android"]
 type TaskStatus = Literal["open", "done"]
+type SetupPurpose = Literal["start", "cli", "admin"]
 
 
 class Base(DeclarativeBase):
@@ -68,6 +69,7 @@ class Base(DeclarativeBase):
         Client: Text(),
         PushPlatform: Text(),
         TaskStatus: Text(),
+        SetupPurpose: Text(),
     }
 
 
@@ -167,10 +169,11 @@ class Invite(Base):
 
 
 class DeviceSession(Base):
+    """One signed-in device. Its ID stays the same while its refresh tokens rotate."""
+
     __tablename__ = "device_sessions"
     __table_args__ = (
         _one_of("client", ("ios", "android", "web")),
-        UniqueConstraint("refresh_hash"),
         # The target of composite foreign keys from other users' tables.
         UniqueConstraint("id", "user_id"),
     )
@@ -179,12 +182,86 @@ class DeviceSession(Base):
     user_id: Mapped[UserId]
     client: Mapped[Client]
     device_name: Mapped[str | None] = _nullable()
-    refresh_hash: Mapped[bytes]
-    family_id: Mapped[UUID]
     expires_at: Mapped[datetime]
     last_used_at: Mapped[datetime] = mapped_column(server_default=func.now())
     revoked_at: Mapped[datetime | None] = _nullable()
     created_at: Mapped[CreatedAt]
+
+
+class RefreshToken(Base):
+    """Every refresh token a session was given, as a hash.
+
+    The unused one is current. A used one coming back means two parties hold
+    the session's tokens, and the session is revoked.
+    """
+
+    __tablename__ = "refresh_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash"),
+        ForeignKeyConstraint(
+            ["session_id", "user_id"],
+            ["device_sessions.id", "device_sessions.user_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    id: Mapped[Id]
+    user_id: Mapped[UserId]
+    session_id: Mapped[UUID] = mapped_column(index=True)
+    token_hash: Mapped[bytes]
+    used_at: Mapped[datetime | None] = _nullable()
+    created_at: Mapped[CreatedAt]
+
+
+class OAuthCode(Base):
+    """A one-time authorization code from /oauth/authorize, kept as a hash until it is swapped."""
+
+    __tablename__ = "oauth_codes"
+    __table_args__ = (
+        UniqueConstraint("code_hash"),
+        _one_of("code_challenge_method", ("S256",)),
+    )
+
+    id: Mapped[Id]
+    user_id: Mapped[UserId]
+    code_hash: Mapped[bytes]
+    client_id: Mapped[str]
+    redirect_uri: Mapped[str]
+    code_challenge: Mapped[str]
+    code_challenge_method: Mapped[str]
+    expires_at: Mapped[datetime]
+    created_at: Mapped[CreatedAt]
+
+
+class SetupCode(Base):
+    """A one-time code that opens /setup. Instance-wide; only teimerr_system reads it."""
+
+    __tablename__ = "setup_codes"
+    __table_args__ = (
+        UniqueConstraint("code_hash"),
+        _one_of("purpose", ("start", "cli", "admin")),
+        CheckConstraint("(purpose = 'admin') = (created_by IS NOT NULL)", name="created_by"),
+    )
+
+    id: Mapped[Id]
+    code_hash: Mapped[bytes]
+    purpose: Mapped[SetupPurpose]
+    created_by: Mapped[UUID | None] = _nullable(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None] = _nullable()
+    created_at: Mapped[CreatedAt]
+
+
+class RateLimit(Base):
+    """Requests per client address and window. `bucket` is a keyed hash, never the address."""
+
+    __tablename__ = "rate_limits"
+    __table_args__ = (UniqueConstraint("bucket", "window_start"),)
+
+    id: Mapped[Id]
+    bucket: Mapped[bytes]
+    window_start: Mapped[datetime] = mapped_column(index=True)
+    hits: Mapped[int]
 
 
 class PushDevice(Base):
