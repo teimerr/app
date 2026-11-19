@@ -241,13 +241,25 @@ class OAuthCode(Base):
 
 
 class SetupCode(Base):
-    """A one-time code that opens /setup. Instance-wide; only teimerr_system reads it."""
+    """A one-time code that opens /setup. Instance-wide; only teimerr_system reads it.
+
+    `test_*` is the login provider the code's holder is testing: saved to
+    login_providers once a sign-in through it succeeds.
+    """
 
     __tablename__ = "setup_codes"
     __table_args__ = (
         UniqueConstraint("code_hash"),
         _one_of("purpose", ("start", "cli", "admin")),
         CheckConstraint("(purpose = 'admin') = (created_by IS NOT NULL)", name="created_by"),
+        _one_of("test_kind", ("google", "oidc")),
+        CheckConstraint(
+            "(test_kind IS NULL) = (test_client_id IS NULL) "
+            "AND (test_kind IS NULL) = (test_client_secret_ct IS NULL) "
+            "AND (test_kind IS NULL) = (test_key_version IS NULL) "
+            "AND (test_issuer IS NULL OR test_kind = 'oidc')",
+            name="test_provider",
+        ),
     )
 
     id: Mapped[Id]
@@ -257,6 +269,11 @@ class SetupCode(Base):
     expires_at: Mapped[datetime]
     used_at: Mapped[datetime | None] = _nullable()
     created_at: Mapped[CreatedAt]
+    test_kind: Mapped[LoginKind | None] = _nullable()
+    test_issuer: Mapped[str | None] = _nullable()
+    test_client_id: Mapped[str | None] = _nullable()
+    test_client_secret_ct: Mapped[bytes | None] = _nullable()
+    test_key_version: Mapped[int | None] = _nullable()
 
 
 class RateLimit(Base):

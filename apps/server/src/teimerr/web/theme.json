@@ -1,7 +1,47 @@
 {
   "webFontFamily": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif",
   "colors": {
-    "light": { "background": "#ffffff", "text": "#1c1c1e", "muted": "#6c6c70" },
-    "dark": { "background": "#000000", "text": "#f2f2f7", "muted": "#98989f" }
+    "light": {
+      "background": "#ffffff",
+      "foreground": "#1c1c1e",
+      "card": "#ffffff",
+      "cardForeground": "#1c1c1e",
+      "popover": "#ffffff",
+      "popoverForeground": "#1c1c1e",
+      "primary": "#1c1c1e",
+      "primaryForeground": "#fafafa",
+      "secondary": "#f2f2f7",
+      "secondaryForeground": "#1c1c1e",
+      "muted": "#f2f2f7",
+      "mutedForeground": "#6c6c70",
+      "accent": "#f2f2f7",
+      "accentForeground": "#1c1c1e",
+      "destructive": "#c4001a",
+      "destructiveForeground": "#ffffff",
+      "border": "#e5e5ea",
+      "input": "#d1d1d6",
+      "ring": "#8e8e93"
+    },
+    "dark": {
+      "background": "#000000",
+      "foreground": "#f2f2f7",
+      "card": "#1c1c1e",
+      "cardForeground": "#f2f2f7",
+      "popover": "#1c1c1e",
+      "popoverForeground": "#f2f2f7",
+      "primary": "#f2f2f7",
+      "primaryForeground": "#1c1c1e",
+      "secondary": "#2c2c2e",
+      "secondaryForeground": "#f2f2f7",
+      "muted": "#2c2c2e",
+      "mutedForeground": "#98989f",
+      "accent": "#2c2c2e",
+      "accentForeground": "#f2f2f7",
+      "destructive": "#ff6961",
+      "destructiveForeground": "#000000",
+      "border": "#38383a",
+      "input": "#48484a",
+      "ring": "#8e8e93"
+    }
   }
 }

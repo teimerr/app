@@ -49,3 +49,8 @@ Name the file `NNNN-short-kebab-title.md` and keep it to roughly 10 to 30 lines.
 - [0023. The job queue gets its own schema and role; jobs are user jobs or system jobs](0023-job-queue-in-its-own-schema-and-role.md)
 - [0024. The event stream belongs to the device session](0024-event-stream-belongs-to-the-device-session.md)
 - [0025. A push token belongs to one device session](0025-a-push-token-belongs-to-one-session.md)
+- [0026. Cloud's login methods ship with the app; server-info stays in charge](0026-cloud-login-methods-ship-with-the-app.md)
+- [0027. Sign-in runs in a browser sheet, not native sign-in](0027-sign-in-in-a-sheet-not-native-sign-in.md)
+- [0028. Components from React Native Reusables, styled with NativeWind 4](0028-react-native-reusables-on-nativewind-4.md)
+- [0029. The app reads the event stream with streaming fetch](0029-event-stream-over-streaming-fetch.md)
+- [0030. Setup tests the new login provider through an ordinary sign-in](0030-setup-tests-the-provider-through-a-sign-in.md)

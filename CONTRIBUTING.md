@@ -9,9 +9,21 @@ You need Node 24.3 or newer, [pnpm](https://pnpm.io/installation) 12, [uv](https
 ```sh
 uv sync                          # Python 3.14 and the server's dependencies
 pnpm install                     # app and TypeScript packages
-docker compose up -d --wait db   # Postgres 18 + pgvector for the tests
-pnpm --filter @teimerr/app start # the app in Expo (press w for web)
+docker compose up -d --wait db   # Postgres 18 + pgvector for the tests and the server
 ```
+
+## Running the app
+
+The web app and the server share one origin: sign-in comes back to `BASE_URL/auth`. Build the web app and let the server serve it:
+
+```sh
+pnpm --filter @teimerr/app web:export
+WEB_APP_DIR=$PWD/apps/app/dist LOG_FORMAT=console uv run teimerr web   # see docs/configuration.md
+```
+
+Then open `http://localhost:8000`. On first start, the log prints a setup code for `/setup`.
+
+On phones, the app runs as a development build, never in Expo Go, which can't return from sign-in and lacks MMKV and push. `pnpm --filter @teimerr/app exec expo run:ios` builds for the iOS Simulator; for a real Android phone, follow [docs/testing-on-android.md](docs/testing-on-android.md).
 
 ## Checks
 
@@ -20,7 +32,7 @@ CI runs these on every pull request, and all of them have to pass:
 ```sh
 uv run ruff format --check . && uv run ruff check . && uv run pyright && uv run pytest
 pnpm lint && pnpm typecheck && pnpm test
-pnpm e2e:coverage && pnpm e2e
+pnpm e2e:coverage && pnpm e2e   # needs the database: the web build runs against a real server
 ```
 
 On top of that, CI checks that `packages/api-client` matches the server's OpenAPI spec (run `pnpm api:generate` after changing the API and commit the result) and that the spec has no breaking changes compared with `main`.

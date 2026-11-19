@@ -13,6 +13,8 @@ through it; that person becomes the admin. Two more ways issue a code:
 
 Codes are random, one-time and stored as hashes. A provider is saved only after
 a test sign-in through it succeeds, so a mistyped secret can't lock anyone out.
+Until then it waits on the code's row (`save_test`), its secret encrypted with
+the instance key, and the sign-in through it names the code (`find_test`).
 """
 
 import secrets
@@ -28,7 +30,7 @@ from teimerr.db.database import rows_affected
 from teimerr.db.models import SetupCode, SetupPurpose
 from teimerr.services import accounts, login_providers
 from teimerr.services.accounts import Identity
-from teimerr.services.keys import InstanceKeys
+from teimerr.services.keys import InstanceKeys, UnreadableCredentialError
 from teimerr.services.login_providers import ProviderConfig
 from teimerr.services.tokens import hash_secret
 
@@ -61,6 +63,14 @@ class SetupGrant:
     code_id: UUID
     purpose: SetupPurpose
     created_by: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class SetupTest:
+    """A valid setup code and the provider its holder is testing."""
+
+    grant: SetupGrant
+    config: ProviderConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +116,61 @@ async def check_id(db: AsyncSession, code_id: UUID) -> SetupGrant | None:
     return await _find(db, SetupCode.id == code_id)
 
 
+async def save_test(
+    db: AsyncSession, keys: InstanceKeys, code: str, config: ProviderConfig
+) -> SetupGrant | None:
+    """Keep the provider to test on the code's row, replacing an earlier one.
+
+    None if the code isn't valid. The provider is saved for real by `complete`,
+    once a sign-in through it succeeds.
+    """
+    row = await _find_row(db, SetupCode.code_hash == hash_secret(normalize(code)), lock=True)
+    if row is None:
+        return None
+    ciphertext, key_version = keys.encrypt(config.client_secret)
+    row.test_kind = config.kind
+    row.test_issuer = config.issuer
+    row.test_client_id = config.client_id
+    row.test_client_secret_ct = ciphertext
+    row.test_key_version = key_version
+    await db.flush()
+    log.info("setup_test_saved", setup_code_id=row.id, kind=config.kind)
+    return _grant(row)
+
+
+async def find_test(db: AsyncSession, keys: InstanceKeys, code: str) -> SetupTest | None:
+    """The valid code and the provider saved for its test, if both exist.
+
+    None too if SECRET_KEY changed since the provider was saved: enter it again.
+    """
+    row = await _find_row(db, SetupCode.code_hash == hash_secret(normalize(code)))
+    if (
+        row is None
+        or row.test_kind is None
+        or row.test_client_id is None
+        or row.test_client_secret_ct is None
+        or row.test_key_version is None
+    ):
+        return None
+    try:
+        secret = keys.decrypt(row.test_client_secret_ct, row.test_key_version)
+    except UnreadableCredentialError:
+        return None
+    config = ProviderConfig(
+        kind=row.test_kind,
+        client_id=row.test_client_id,
+        client_secret=secret,
+        issuer=row.test_issuer,
+    )
+    return SetupTest(grant=_grant(row), config=config)
+
+
 async def _find(db: AsyncSession, where: object, *, lock: bool = False) -> SetupGrant | None:
+    row = await _find_row(db, where, lock=lock)
+    return None if row is None else _grant(row)
+
+
+async def _find_row(db: AsyncSession, where: object, *, lock: bool = False) -> SetupCode | None:
     query = select(SetupCode).where(
         where,  # pyright: ignore[reportArgumentType] - a SQL condition
         SetupCode.used_at.is_(None),
@@ -115,6 +179,10 @@ async def _find(db: AsyncSession, where: object, *, lock: bool = False) -> Setup
     row = await db.scalar(query.with_for_update() if lock else query)
     if row is None or (row.purpose == "start" and await accounts.any_users(db)):
         return None
+    return row
+
+
+def _grant(row: SetupCode) -> SetupGrant:
     return SetupGrant(code_id=row.id, purpose=row.purpose, created_by=row.created_by)
 
 
@@ -140,7 +208,19 @@ async def complete(
     grant = await _find(db, SetupCode.id == code_id, lock=True)
     if grant is None:
         return None
-    await db.execute(update(SetupCode).where(SetupCode.id == code_id).values(used_at=func.now()))
+    # The provider under test is saved for real below; the code keeps no copy.
+    await db.execute(
+        update(SetupCode)
+        .where(SetupCode.id == code_id)
+        .values(
+            used_at=func.now(),
+            test_kind=None,
+            test_issuer=None,
+            test_client_id=None,
+            test_client_secret_ct=None,
+            test_key_version=None,
+        )
+    )
     await login_providers.save(db, keys, config, updated_by=grant.created_by)
 
     user_id = await accounts.find_user(db, identity)

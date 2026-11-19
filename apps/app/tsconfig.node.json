@@ -2,12 +2,23 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "target": "es2023",
-    "lib": ["es2023", "dom"],
+    "lib": [
+      "es2023",
+      "dom"
+    ],
     "module": "preserve",
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["e2e", "scripts", "playwright.config.ts", "vitest.config.mts"]
+  "include": [
+    "e2e",
+    "scripts",
+    "app.config.ts",
+    "playwright.config.ts",
+    "vitest.config.mts"
+  ]
 }

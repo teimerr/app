@@ -177,6 +177,8 @@ class FakeGoogle:
     client_id: str = "fake-client.apps.googleusercontent.com"
     client_secret: str = "fake-client-secret"  # noqa: S105 - test value
     issuer: str = "https://accounts.google.com"
+    # Where the browser goes to sign in. The e2e server points it at a page of its own.
+    authorization_endpoint: str = "https://accounts.google.com/o/oauth2/v2/auth"
     reachable: bool = True
     requests: list[str] = field(default_factory=list[str])
     _key: RSAKey = field(default_factory=lambda: _FAKE_GOOGLE_KEY)
@@ -232,7 +234,7 @@ class FakeGoogle:
                     200,
                     json={
                         "issuer": self.issuer,
-                        "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+                        "authorization_endpoint": self.authorization_endpoint,
                         "token_endpoint": "https://oauth2.googleapis.com/token",
                         "jwks_uri": "https://www.googleapis.com/oauth2/v3/certs",
                         "id_token_signing_alg_values_supported": ["RS256"],

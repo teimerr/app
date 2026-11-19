@@ -35,7 +35,7 @@ def test_the_error_page_takes_font_and_colors_from_the_theme(client: TestClient)
 
     for scheme in ("light", "dark"):
         colors = THEME.colors[scheme]
-        for value in (colors.background, colors.text, colors.muted):
+        for value in (colors.background, colors.foreground, colors.muted_foreground):
             assert value in page, f"{scheme} {value} missing from the error page"
     assert f"font-family: {THEME.web_font_family};" in page
     assert set(_COLOR.findall(page)) <= {
@@ -48,8 +48,8 @@ def test_templates_set_no_colors_or_fonts_of_their_own() -> None:
         source = template.read_text()
 
         assert not _COLOR.search(source), (
-            f"{template.name} sets a color. Use the theme's variables (var(--text), "
-            "var(--muted), var(--background)), which match the app."
+            f"{template.name} sets a color. Use the theme's variables (var(--foreground), "
+            "var(--muted-foreground), var(--background)), which match the app."
         )
         assert not _FONT.search(source), (
             f"{template.name} sets a font. The theme sets it for the body, as in the app."
