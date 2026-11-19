@@ -1,29 +1,34 @@
 """Database access: the engine, the runtime roles and scoped sessions.
 
-Three roles touch the database (decision 0017):
+Four roles touch the database (decisions 0017 and 0023):
 
 - The login in `DATABASE_URL` owns the schema. Only `teimerr migrate` acts as it.
 - `teimerr_app` does the work of one user. Row-level security limits it to rows
   whose `user_id` matches the transaction's `app.user_id`.
 - `teimerr_system` does cross-user work: fan-out jobs, login lookup, invite
   redemption. Its policies match every row.
+- `teimerr_queue` is Procrastinate's bookkeeping in the `procrastinate` schema:
+  fetching jobs, worker heartbeats. It has no privileges on Teimerr's tables.
 
 Every connection the server opens starts as `teimerr_app` with no user, so code
 that skips the helpers below sees no rows and can't write any. The helpers set
 the role, and the user for `teimerr_app`, at the start of every transaction a
 session begins, and both end with that transaction, so nothing carries over to
-the next user of a pooled connection. This module and the migrations are the
-only places that switch roles or set `app.user_id` (test_db_scoping).
+the next user of a pooled connection. The job queue's own pool is the one
+exception: its connections start as `teimerr_queue`. This module and the
+migrations are the only places that choose a role or set `app.user_id`
+(test_db_scoping).
 """
 
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import Connection, event, inspect, text
+import psycopg
+from sqlalchemy import Connection, CursorResult, Delete, Update, event, inspect, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -39,7 +44,11 @@ from teimerr.settings import Settings
 
 APP_ROLE = "teimerr_app"
 SYSTEM_ROLE = "teimerr_system"
+QUEUE_ROLE = "teimerr_queue"
 USER_ID_SETTING = "app.user_id"
+# Procrastinate's tables, functions and types (decision 0023). Its SQL names
+# them without a schema, so connections that queue or run jobs search it too.
+QUEUE_SCHEMA = "procrastinate"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,9 +75,16 @@ class _ScopedSession(Session):
 
 
 def create_db_engine(settings: Settings, **options: Any) -> AsyncEngine:
-    """The runtime engine. Its connections start as teimerr_app, with no user."""
+    """The runtime engine. Its connections start as teimerr_app, with no user.
+
+    They search the queue's schema after `public`, so a session can queue a job
+    in its own transaction (`teimerr.jobs`).
+    """
     url = settings.sqlalchemy_url
-    connect_args = {**options.pop("connect_args", {}), "options": _with_app_role(url)}
+    connect_args = {
+        **options.pop("connect_args", {}),
+        "options": _starting_as(url, APP_ROLE, f"public,{QUEUE_SCHEMA}"),
+    }
     return create_async_engine(
         url,
         # Keeps bound values (task titles, email addresses) out of exception
@@ -80,14 +96,44 @@ def create_db_engine(settings: Settings, **options: Any) -> AsyncEngine:
     )
 
 
-def _with_app_role(url: URL) -> str:
+def queue_pool_settings(settings: Settings) -> dict[str, Any]:
+    """Arguments for the job queue's own pool, whose connections start as teimerr_queue.
+
+    Procrastinate makes the pool from them, and its LISTEN connection too.
+    Only `teimerr.jobs` uses them.
+    """
+    url = settings.sqlalchemy_url
+    return {
+        "conninfo": _libpq_url(url),
+        "kwargs": {"options": _starting_as(url, QUEUE_ROLE, QUEUE_SCHEMA)},
+    }
+
+
+async def connect_listener(settings: Settings) -> psycopg.AsyncConnection[Any]:
+    """A connection of its own for LISTEN, as teimerr_app with no user.
+
+    It needs a direct connection to Postgres: a pooler in transaction mode
+    (PgBouncer's default) drops LISTEN between transactions.
+    """
+    url = settings.sqlalchemy_url
+    return await psycopg.AsyncConnection.connect(
+        _libpq_url(url), autocommit=True, options=_starting_as(url, APP_ROLE, "public")
+    )
+
+
+def _libpq_url(url: URL) -> str:
+    return url.set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+def _starting_as(url: URL, role: str, search_path: str) -> str:
     # Passing `options` makes libpq ignore PGOPTIONS, so carry it over as libpq
     # would: the URL's options win over the environment's. libpq applies `-c`
-    # options in order, so the role added last wins over one set earlier.
+    # options in order, so the role and search path added last win over ones
+    # set earlier.
     existing = url.query.get("options") or os.environ.get("PGOPTIONS", "")
     if not isinstance(existing, str):
         existing = " ".join(existing)
-    return f"{existing} -c role={APP_ROLE}".strip()
+    return f"{existing} -c role={role} -c search_path={search_path}".strip()
 
 
 class Database:
@@ -143,6 +189,38 @@ class Database:
 
     async def dispose(self) -> None:
         await self.engine.dispose()
+
+
+def session_user(session: AsyncSession) -> UUID | None:
+    """The user a session is scoped to, or None for a system session."""
+    match session.info.get(_SCOPE_KEY):
+        case _UserScope(user_id):
+            return user_id
+        case _SystemScope():
+            return None
+        case _:
+            raise RuntimeError("Open sessions with Database.user_session() or system_session().")
+
+
+async def rows_affected(session: AsyncSession, statement: Delete | Update) -> int:
+    """Run an UPDATE or DELETE; how many rows it changed, without fetching them."""
+    result = await session.execute(statement)
+    # SQLAlchemy returns a CursorResult for DML, but types it as Result.
+    return cast(CursorResult[Any], result).rowcount
+
+
+async def driver_connection(session: AsyncSession) -> psycopg.AsyncConnection[Any]:
+    """The psycopg connection under a session, in the session's transaction.
+
+    For libraries that take a psycopg connection, such as Procrastinate when it
+    queues a job: what they run commits or rolls back with the session.
+    """
+    connection = await session.connection()
+    raw = await connection.get_raw_connection()
+    driver = raw.driver_connection
+    if not isinstance(driver, psycopg.AsyncConnection):
+        raise TypeError(f"Expected a psycopg connection, got {type(driver).__name__}")
+    return driver  # pyright: ignore[reportUnknownVariableType]
 
 
 @event.listens_for(_ScopedSession, "before_flush")

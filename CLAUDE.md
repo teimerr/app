@@ -28,20 +28,20 @@ pnpm api:generate                  # after any API change; commit the result
 pnpm theme:sync                    # after changing packages/core/src/theme.json
 ```
 
-Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr` and `export SECRET_KEY=$(openssl rand -base64 32)`, then `uv run teimerr migrate` and `LOG_FORMAT=console uv run teimerr web`. The log prints a setup code for the web app's setup screen (`/setup`, Phase 0.7). [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run.
+Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr` and `export SECRET_KEY=$(openssl rand -base64 32)`, then `uv run teimerr migrate`, `LOG_FORMAT=console uv run teimerr web` and, for background jobs, `LOG_FORMAT=console uv run teimerr worker`. The log prints a setup code for the web app's setup screen (`/setup`, Phase 0.7). [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `apps/server/` | Python: FastAPI web + worker (uv). Package `teimerr` in `src/`: `db/`, `services/`, `web/`, `observability/`; `tests/` mirrors it. |
+| `apps/server/` | Python: FastAPI web + worker (uv). Package `teimerr` in `src/`: `db/`, `jobs.py`, `services/`, `web/`, `worker.py`, `observability/`; `tests/` mirrors it. |
 | `apps/app/` | Expo app. Screens in `src/app/` (Expo Router), Playwright specs in `e2e/`. |
 | `packages/core/` | Pure TypeScript shared by the app: time, formatting, server address. |
 | `packages/api-client/` | Generated from the server's OpenAPI spec. Never edit by hand. |
 | `deploy/compose/` | Self-host Docker Compose. |
 | `evals/` | Eval runner and synthetic fixtures. |
 
-Inside `teimerr`, each part imports only the parts below it: `settings`, then `observability` and `db`, then `services`, then `web`, then `cli`. Only `web` imports FastAPI or Starlette, so the logic that the API and the jobs share stays free of HTTP. Only `web.oauth` imports authlib (decision 0019). A new top-level package needs an entry in `MAY_IMPORT` first (decision 0018). [test_layering] Helpers that tests import live in `tests/support.py`, and fixtures live in `conftest.py`.
+Inside `teimerr`, each part imports only the parts below it: `settings`, then `observability` and `db`, then `jobs`, then `services`, then `web` and `worker`, then `cli`. Only `web` imports FastAPI or Starlette, so the logic that the API and the jobs share stays free of HTTP. Only `web.oauth` imports authlib (decision 0019), and only `jobs` imports Procrastinate (decision 0023). A new top-level package needs an entry in `MAY_IMPORT` first (decision 0018). [test_layering] Helpers that tests import live in `tests/support.py`, and fixtures live in `conftest.py`.
 
 ## Multi-user rules
 
@@ -49,8 +49,10 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 
 - Every table with user data has `user_id … references users on delete cascade`, an index starting with `user_id`, and forced row-level security with a policy for `teimerr_app` and one for `teimerr_system`. A foreign key between two users' tables includes `user_id`, so a row can't point at another user's row. [test_schema]
 - Every new table with `user_id` gets a factory in `ROW_FACTORIES` (`apps/server/tests/factories.py`), and its `teimerr_app` grants go into `APP_PRIVILEGES` with the reason. Narrow a policy with `AS RESTRICTIVE`, never a second permissive one. [test_tenancy: cross-user tests; test_schema]
-- Every request and job uses `Database.user_session(user_id)`, which runs each transaction as `teimerr_app` with `app.user_id` set. `Database.system_session()` sees every user's rows and is only for cross-user work: fan-out jobs, login lookup, invite redemption. Nothing else switches roles or sets `app.user_id`; a connection opened any other way sees no rows. [test_db_scoping]
+- Every request and job uses `Database.user_session(user_id)`, which runs each transaction as `teimerr_app` with `app.user_id` set. `Database.system_session()` sees every user's rows and is only for cross-user work: fan-out jobs, housekeeping, login lookup, invite redemption. Nothing else switches roles or sets `app.user_id`; a connection opened any other way sees no rows. The job queue's own connections are `teimerr_queue`, which reaches nothing in `public`. [test_db_scoping, test_job_queue]
 - No per-user state in module globals or process memory. Use the database, `per_user_lock` and `coalesce`. 007 kept replan state in module globals, which only works for one user in one process.
+- Background work is a job (`teimerr.jobs`, decision 0023). A user job (`@user_job`) does one user's work through its `UserScope`; define it next to the service it calls and queue it with `job.defer(db, user_id)` in the transaction of the change that calls for it. Periodic per-user work is a `PeriodicKind` in `teimerr.worker.PERIODIC_KINDS`, with a query for the users due, decided from their own state. Cross-user jobs (`@system_job`) are only the fan-out and housekeeping, all in `teimerr.worker`. [test_worker; test_layering: only `jobs` imports Procrastinate; `defer` refuses another user's job in a user's session]
+- A service that changes what a user's apps show calls `live_updates.notify_user(db, user_id, resource, id)` in the same transaction; the apps refetch on the event. Events carry IDs only.
 - Environment settings describe the instance only and live in `teimerr.settings.Settings`, documented in [docs/configuration.md](docs/configuration.md). Per-user preferences and login providers live in the database (decision 0015). [test: every setting documented]
 - Async all the way: no sync SQLAlchemy sessions or engines, no blocking calls in async code. [ruff TID251, ASYNC]
 - Postgres: JSONB never JSON, `timestamptz`, text never `varchar`, state columns are text with a CHECK constraint, keys from `uuidv7()`. [test_schema; ruff TID251 for `JSON` and `Enum`]

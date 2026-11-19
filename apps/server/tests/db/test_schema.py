@@ -9,7 +9,7 @@ from collections.abc import Generator
 import psycopg
 import pytest
 
-from teimerr.db.database import APP_ROLE, SYSTEM_ROLE
+from teimerr.db.database import APP_ROLE, QUEUE_ROLE, SYSTEM_ROLE
 
 pytestmark = pytest.mark.db
 
@@ -275,7 +275,11 @@ def test_column_types_follow_the_conventions(catalog: psycopg.Connection) -> Non
             f"{table}.{column}: use text (with a CHECK if it needs a limit), not {type_}"
         )
 
-    enums = _rows(catalog, "SELECT typname FROM pg_type WHERE typtype = 'e'")
+    # Procrastinate's enums live in its own schema (decision 0023).
+    enums = _rows(
+        catalog,
+        "SELECT typname FROM pg_type WHERE typtype = 'e' AND typnamespace = 'public'::regnamespace",
+    )
     assert enums == [], f"States are text with a CHECK constraint, not enum types: {enums}"
 
 
@@ -284,9 +288,10 @@ def test_runtime_roles_have_no_special_powers(catalog: psycopg.Connection) -> No
         catalog,
         """
         SELECT rolname, rolsuper, rolbypassrls, rolcanlogin, rolcreaterole, rolcreatedb
-        FROM pg_roles WHERE rolname IN (%s, %s) ORDER BY rolname
+        FROM pg_roles WHERE rolname IN (%s, %s, %s) ORDER BY rolname
         """,
         APP_ROLE,
+        QUEUE_ROLE,
         SYSTEM_ROLE,
     )
 
@@ -294,6 +299,7 @@ def test_runtime_roles_have_no_special_powers(catalog: psycopg.Connection) -> No
     # nothing outside the policies (a new table without one) is open to it.
     assert rows == [
         (APP_ROLE, False, False, False, False, False),
+        (QUEUE_ROLE, False, False, False, False, False),
         (SYSTEM_ROLE, False, False, False, False, False),
     ]
 

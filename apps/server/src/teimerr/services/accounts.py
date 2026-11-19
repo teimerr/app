@@ -22,7 +22,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teimerr.db.models import AuthIdentity, IdentityProvider, User, UserRole, UserSettings
-from teimerr.services import invites
+from teimerr.services import invites, live_updates
 from teimerr.settings import SignupMode
 
 log = structlog.stdlib.get_logger(__name__)
@@ -146,6 +146,10 @@ async def get_account(db: AsyncSession, user_id: UUID) -> Account | None:
 
 
 async def delete_account(db: AsyncSession, user_id: UUID) -> None:
-    """Delete the user and, through the cascades, everything that is theirs."""
+    """Delete the user and, through the cascades, everything that is theirs.
+
+    Every device's event stream closes once this commits.
+    """
     await db.execute(delete(User).where(User.id == user_id))
+    await live_updates.notify_account_deleted(db, user_id)
     log.info("account_deleted", user_id=user_id)

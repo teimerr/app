@@ -1,17 +1,31 @@
-"""`teimerr web`, run the way a container runs it."""
+"""The `teimerr` commands, run the way a container runs them."""
 
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
 import time
+import uuid
 
 import httpx2
+import psycopg
 import pytest
 
-from support import TEST_SECRET_KEY, create_database, drop_database
+from support import (
+    TEST_BASE_URL,
+    TEST_SECRET_KEY,
+    add_user,
+    create_database,
+    drop_database,
+    make_settings,
+    queued_jobs,
+    sign_in_directly,
+    with_database,
+)
+from teimerr.db.database import Database
 
 STARTUP_TIMEOUT_SECONDS = 20
 
@@ -33,21 +47,24 @@ def _run_teimerr(*args: str, env: dict[str, str]) -> subprocess.Popen[str]:
     )
 
 
+def _wait_for_web(process: subprocess.Popen[str], port: int) -> httpx2.Response:
+    deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+    while True:
+        try:
+            return httpx2.get(f"http://127.0.0.1:{port}/api/server-info")
+        except httpx2.ConnectError:
+            if time.monotonic() > deadline or process.poll() is not None:
+                raise
+            time.sleep(0.1)
+
+
 @pytest.mark.db
 def test_web_serves_the_api_and_logs_only_json(migrated_database_url: str) -> None:
     port = _free_port()
     env = {**os.environ, "DATABASE_URL": migrated_database_url, "SECRET_KEY": TEST_SECRET_KEY}
     process = _run_teimerr("web", "--port", str(port), env=env)
     try:
-        deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
-        while True:
-            try:
-                response = httpx2.get(f"http://127.0.0.1:{port}/api/server-info")
-                break
-            except httpx2.ConnectError:
-                if time.monotonic() > deadline or process.poll() is not None:
-                    raise
-                time.sleep(0.1)
+        response = _wait_for_web(process, port)
         assert response.status_code == 200
     finally:
         process.terminate()
@@ -57,6 +74,51 @@ def test_web_serves_the_api_and_logs_only_json(migrated_database_url: str) -> No
     events = {(line["logger"], line["event"].split(" on ")[0]) for line in lines}
     assert ("uvicorn.error", "Uvicorn running") in events
     assert ("teimerr.web.request_context", "request") in events
+
+
+@pytest.mark.db
+def test_web_ends_event_streams_at_once_on_sigterm(migrated_database_url: str) -> None:
+    settings = make_settings(migrated_database_url)
+
+    async def signed_in(database: Database) -> dict[str, str]:
+        user_id = await add_user(database, f"sigterm-{uuid.uuid4().hex}")
+        return (await sign_in_directly(database, settings, user_id)).headers
+
+    headers = with_database(migrated_database_url, signed_in)
+    port = _free_port()
+    env = {
+        **os.environ,
+        "DATABASE_URL": migrated_database_url,
+        "SECRET_KEY": TEST_SECRET_KEY,
+        "BASE_URL": TEST_BASE_URL,
+    }
+    process = _run_teimerr("web", "--port", str(port), env=env)
+    ended_after = None
+    try:
+        _wait_for_web(process, port)
+        url = f"http://127.0.0.1:{port}/api/v1/events"
+        with httpx2.stream("GET", url, headers=headers, timeout=10) as response:
+            lines = response.iter_lines()
+            assert next(line for line in lines if line.startswith("data:")) == (
+                'data: {"type":"ready"}'
+            )
+            process.send_signal(signal.SIGTERM)
+            started = time.monotonic()
+            for _ in lines:
+                pass
+            ended_after = time.monotonic() - started
+    finally:
+        if ended_after is None:
+            process.send_signal(signal.SIGTERM)
+        _, stderr = process.communicate(timeout=20)
+
+    assert ended_after is not None
+    assert ended_after < 2, f"the stream ended {ended_after:.1f} s after SIGTERM"
+    # uvicorn shuts down cleanly, then raises the signal again for the exit status.
+    assert process.returncode == -signal.SIGTERM, stderr
+    lines = [json.loads(line) for line in stderr.splitlines() if line]
+    assert [line for line in lines if line["level"] == "error"] == []
+    assert any(line["event"].startswith("Finished server process") for line in lines)
 
 
 def _migrate(url: str) -> tuple[int, list[str]]:
@@ -117,11 +179,42 @@ def test_setup_code_prints_a_code_that_opens_setup(migrated_database_url: str) -
     assert re.fullmatch(r"[0-9A-Z]{5}(-[0-9A-Z]{5}){3}", code)
 
 
-@pytest.mark.parametrize("command", ["web", "setup-code"])
-def test_web_and_setup_code_need_the_secret_key(command: str) -> None:
+@pytest.mark.parametrize("command", ["web", "worker", "setup-code"])
+def test_every_command_but_migrate_needs_the_secret_key(command: str) -> None:
     env = {k: v for k, v in os.environ.items() if k != "SECRET_KEY"}
     process = _run_teimerr(command, env={**env, "DATABASE_URL": "postgresql://u@db/teimerr"})
     _, stderr = process.communicate(timeout=30)
 
     assert process.returncode == 2
     assert "SECRET_KEY is required" in stderr
+
+
+@pytest.mark.db
+def test_worker_runs_the_system_jobs_and_stops_on_sigterm(fresh_url: str) -> None:
+    env = {**os.environ, "DATABASE_URL": fresh_url, "SECRET_KEY": TEST_SECRET_KEY}
+    process = _run_teimerr("worker", env=env)
+    try:
+        # The per-minute system jobs are due at once. Successful jobs are deleted.
+        deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+        while not _system_jobs_ran(fresh_url):
+            assert process.poll() is None, process.communicate()[1]
+            assert time.monotonic() < deadline, "the worker ran no system job"
+            time.sleep(0.2)
+    finally:
+        process.send_signal(signal.SIGTERM)
+        _, stderr = process.communicate(timeout=20)
+
+    assert process.returncode == 0, stderr
+    events = [json.loads(line)["event"] for line in stderr.splitlines() if line]
+    assert "worker_started" in events
+    assert any(event.startswith("Stopped worker") for event in events), events
+
+
+def _system_jobs_ran(url: str) -> bool:
+    """Whether fan_out was queued and is gone again: deleted, because it succeeded."""
+    with psycopg.connect(url) as conn:
+        deferred = conn.execute(
+            "SELECT count(*) FROM procrastinate.procrastinate_periodic_defers "
+            "WHERE task_name = 'fan_out'"
+        ).fetchone()
+    return deferred is not None and deferred[0] > 0 and queued_jobs(url, "fan_out") == []

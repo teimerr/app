@@ -35,7 +35,7 @@ class Caller:
     session_id: UUID
 
 
-def _unauthorized(detail: str) -> ApiError:
+def unauthorized(detail: str) -> ApiError:
     return ApiError(401, detail, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'})
 
 
@@ -49,11 +49,11 @@ async def get_caller(
         raise ApiError(401, "Sign in first.", headers={"WWW-Authenticate": "Bearer"})
     claims = verify_access_token(keys, settings.base_url, credentials.credentials)
     if claims is None:
-        raise _unauthorized("The access token is invalid or has expired.")
+        raise unauthorized("The access token is invalid or has expired.")
     async with database.user_session(claims.user_id) as db:
         active = await sessions.is_active(db, claims.session_id)
     if not active:
-        raise _unauthorized("This session was signed out.")
+        raise unauthorized("This session was signed out.")
     structlog.contextvars.bind_contextvars(user_id=str(claims.user_id))
     return Caller(user_id=claims.user_id, session_id=claims.session_id)
 

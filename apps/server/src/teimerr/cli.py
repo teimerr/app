@@ -1,9 +1,9 @@
 """The `teimerr` command.
 
 `teimerr migrate` brings the database schema up to date; run it before `web`
-after every upgrade. `teimerr web` serves the API. `teimerr setup-code` prints
-a code that opens /setup, for an instance whose login provider stopped
-working. `worker` follows in 0.5.
+and `worker` after every upgrade. `teimerr web` serves the API, and `teimerr
+worker` runs the background jobs. `teimerr setup-code` prints a code that
+opens /setup, for an instance whose login provider stopped working.
 """
 
 import argparse
@@ -19,10 +19,15 @@ from teimerr.observability.error_tracking import init_error_tracking
 from teimerr.observability.logs import configure_logging
 from teimerr.services import setup
 from teimerr.settings import MissingSecretKeyError, Settings
-from teimerr.web.app import create_app
+from teimerr.web.app import Server, create_app
+from teimerr.worker import run as run_worker
 
 # Settings are invalid or missing: the same exit code argparse uses for bad usage.
 EXIT_BAD_SETTINGS = 2
+# uvicorn's exit code when the server fails to start.
+EXIT_STARTUP_FAILED = 3
+# On shutdown, open requests get this long to finish before they are cut.
+_GRACEFUL_SHUTDOWN_SECONDS = 5
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -31,6 +36,7 @@ def main(argv: list[str] | None = None) -> None:
     web = commands.add_parser("web", help="serve the API")
     web.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 inside a container")
     web.add_argument("--port", type=int, default=8000)
+    commands.add_parser("worker", help="run the background jobs")
     commands.add_parser("migrate", help="bring the database schema up to date")
     commands.add_parser(
         "setup-code", help="print a one-time code that opens /setup, e.g. when locked out"
@@ -49,18 +55,27 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "setup-code":
         asyncio.run(_print_setup_code(settings))
         return
-    uvicorn.run(
-        create_app(settings),
+    if args.command == "worker":
+        asyncio.run(run_worker(settings))
+        return
+    app = create_app(settings)
+    config = uvicorn.Config(
+        app,
         host=args.host,
         port=args.port,
         log_config=None,  # configure_logging owns logging
         access_log=False,  # RequestContextMiddleware writes the access log
         server_header=False,
+        timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
         # The client address and scheme come from X-Forwarded-* only when the
         # request comes through one of these proxies; rate limits count by it.
         proxy_headers=True,
         forwarded_allow_ips=settings.trusted_proxies,
     )
+    server = Server(config, app)
+    server.run()
+    if not server.started:
+        raise SystemExit(EXIT_STARTUP_FAILED)
 
 
 async def _print_setup_code(settings: Settings) -> None:

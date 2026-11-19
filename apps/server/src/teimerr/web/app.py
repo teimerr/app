@@ -1,10 +1,13 @@
 import asyncio
+import contextlib
+import socket
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any, override
 
 import httpx2
 import structlog
+import uvicorn
 from fastapi import FastAPI
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -16,6 +19,7 @@ from teimerr.settings import Settings
 from teimerr.web.auth import install_rate_limit_handler
 from teimerr.web.errors import PROBLEM_RESPONSES, install_error_handlers, use_problem_media_type
 from teimerr.web.flow import FlowCookieMiddleware
+from teimerr.web.live import LiveHub
 from teimerr.web.oauth.providers import LoginProviders
 from teimerr.web.oauth.server import TeimerrAuthorizationServer
 from teimerr.web.request_context import RequestContextMiddleware
@@ -59,10 +63,16 @@ def create_app(
         app.state.keys = keys
         app.state.oauth_server = TeimerrAuthorizationServer(resolved.base_url, keys)
         app.state.login_providers = LoginProviders(resolved.base_url, provider_transport)
+        hub = LiveHub(resolved)
+        app.state.live_hub = hub
         await _log_first_start_code(database, resolved)
+        listener = asyncio.create_task(hub.run(), name="live_updates")
         try:
             yield
         finally:
+            listener.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await listener
             await database.dispose()
 
     app = _TeimerrApi(
@@ -83,6 +93,26 @@ def create_app(
     app.include_router(v1.router)
     app.include_router(oauth.router)
     return app
+
+
+class Server(uvicorn.Server):
+    """uvicorn, ending the app's event streams as soon as shutdown begins.
+
+    They never end by themselves, so uvicorn would otherwise wait for them
+    until its graceful timeout and then cut them. Ended at once, the apps
+    reconnect to another process.
+    """
+
+    def __init__(self, config: uvicorn.Config, app: FastAPI) -> None:
+        super().__init__(config)
+        self._app = app
+
+    @override
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        hub = getattr(self._app.state, "live_hub", None)
+        if isinstance(hub, LiveHub):
+            hub.stop()
+        await super().shutdown(sockets)
 
 
 async def _log_first_start_code(database: Database, settings: Settings) -> None:

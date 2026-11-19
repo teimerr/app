@@ -8,7 +8,9 @@ used moments ago, which is two requests of the same client racing; that
 request is refused without revoking anything.
 
 The login flow (teimerr_system) creates and rotates sessions; a user may list
-and revoke their own (teimerr_app).
+and revoke their own (teimerr_app). A session's event streams last as long as
+the session (decision 0024), so creating and revoking one tells the user's
+open apps (`teimerr.services.live_updates`).
 """
 
 from dataclasses import dataclass
@@ -16,10 +18,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import structlog
-from sqlalchemy import ColumnElement, and_, delete, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teimerr.db.database import rows_affected
 from teimerr.db.models import Client, DeviceSession, RefreshToken
+from teimerr.services import live_updates
 from teimerr.services.tokens import hash_secret
 
 # A session that isn't refreshed for this long ends.
@@ -79,6 +83,7 @@ async def create_session(
         RefreshToken(user_id=user_id, session_id=session_id, token_hash=hash_secret(refresh_token))
     )
     await db.flush()
+    await live_updates.notify_user(db, user_id, "session", session_id)
     log.info("session_created", session_id=session_id, user_id=user_id, client=client)
 
 
@@ -166,24 +171,51 @@ async def session_client(db: AsyncSession, session_id: UUID) -> Client | None:
 
 
 async def revoke_session(db: AsyncSession, session_id: UUID) -> bool:
-    """Revoke a session. Works as either role; teimerr_app reaches only its own."""
-    revoked = await db.execute(
+    """Revoke a session and close its event streams.
+
+    Works as either role; teimerr_app reaches only its own.
+    """
+    user_id = await db.scalar(
         update(DeviceSession)
         .where(DeviceSession.id == session_id, DeviceSession.revoked_at.is_(None))
         .values(revoked_at=func.now())
-        .returning(DeviceSession.id)
+        .returning(DeviceSession.user_id)
     )
-    found = revoked.one_or_none() is not None
-    if found:
-        log.info("session_revoked", session_id=session_id)
-    return found
+    if user_id is None:
+        return False
+    await live_updates.notify_session_ended(db, user_id, session_id)
+    log.info("session_revoked", session_id=session_id)
+    return True
 
 
 async def is_active(db: AsyncSession, session_id: UUID) -> bool:
-    found = await db.scalar(
-        select(DeviceSession.id).where(DeviceSession.id == session_id, *_active())
+    return await time_left(db, session_id) is not None
+
+
+async def time_left(db: AsyncSession, session_id: UUID) -> timedelta | None:
+    """How long an active session lasts unless refreshed; None if it isn't active.
+
+    Measured by the database's clock, which decides expiry, so a web
+    process whose clock differs still waits the right time.
+    """
+    return await db.scalar(
+        select(DeviceSession.expires_at - func.now()).where(
+            DeviceSession.id == session_id, *_active()
+        )
     )
-    return found is not None
+
+
+async def delete_ended(db: AsyncSession) -> int:
+    """Revoked and expired sessions, with their tokens. teimerr_system only; for housekeeping.
+
+    Their streams are closed already: at revocation, or by the stream itself at expiry.
+    """
+    return await rows_affected(
+        db,
+        delete(DeviceSession).where(
+            or_(DeviceSession.revoked_at.is_not(None), DeviceSession.expires_at <= func.now())
+        ),
+    )
 
 
 async def list_sessions(db: AsyncSession) -> list[SessionInfo]:

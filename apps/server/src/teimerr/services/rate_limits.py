@@ -13,10 +13,11 @@ from sqlalchemy import delete, func, literal
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teimerr.db.database import rows_affected
 from teimerr.db.models import RateLimit
 from teimerr.services.keys import InstanceKeys
 
-# Windows older than this can't be counted any more and are deleted as new hits come in.
+# Windows older than this can't be counted any more and are deleted.
 _KEEP = timedelta(hours=1)
 
 
@@ -55,7 +56,14 @@ async def hit(db: AsyncSession, keys: InstanceKeys, limit: Limit, client: str) -
         upsert.returning(RateLimit.hits, func.extract("epoch", window_end - func.now()))
     )
     hits, remaining = result.one()
-    await db.execute(delete(RateLimit).where(RateLimit.window_start < func.now() - _KEEP))
+    await delete_old(db)
     if hits <= limit.hits:
         return None
     return max(1, math.ceil(remaining))
+
+
+async def delete_old(db: AsyncSession) -> int:
+    """Windows too old to count. Hits do this as they come; housekeeping, in quiet hours."""
+    return await rows_affected(
+        db, delete(RateLimit).where(RateLimit.window_start < func.now() - _KEEP)
+    )

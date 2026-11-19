@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from support import create_database, drop_database, make_settings
-from teimerr.db.database import APP_ROLE, SYSTEM_ROLE, Database, create_db_engine
+from teimerr.db.database import APP_ROLE, QUEUE_ROLE, SYSTEM_ROLE, Database, create_db_engine
 from teimerr.db.migrate import alembic_config, downgrade, upgrade
 from teimerr.db.models import Base, Task, User
 
@@ -142,7 +142,7 @@ async def test_a_login_that_is_not_a_superuser_can_migrate_and_run(
     login, server = login_without_superuser
     name = make_url(login).username
     with psycopg.connect(server, autocommit=True) as conn:
-        for role in (APP_ROLE, SYSTEM_ROLE):
+        for role in (APP_ROLE, SYSTEM_ROLE, QUEUE_ROLE):
             conn.execute(
                 sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
                     sql.Identifier(role), sql.Identifier(str(name))

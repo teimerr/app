@@ -21,9 +21,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teimerr.db.database import rows_affected
 from teimerr.db.models import SetupCode, SetupPurpose
 from teimerr.services import accounts, login_providers
 from teimerr.services.accounts import Identity
@@ -161,6 +162,16 @@ async def complete(
         became_admin=result.became_admin,
     )
     return result
+
+
+async def delete_spent(db: AsyncSession) -> int:
+    """Codes that were used or expired. For housekeeping."""
+    return await rows_affected(
+        db,
+        delete(SetupCode).where(
+            or_(SetupCode.used_at.is_not(None), SetupCode.expires_at <= func.now())
+        ),
+    )
 
 
 async def first_start_code(db: AsyncSession) -> IssuedCode | None:

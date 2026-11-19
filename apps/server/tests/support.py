@@ -4,14 +4,17 @@ pytest puts this folder on the path (`pythonpath` in pyproject.toml), so a test
 in any subfolder imports these as `from support import …`.
 """
 
+import asyncio
 import base64
+import contextlib
 import hashlib
 import io
 import json
 import secrets
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -20,7 +23,8 @@ from uuid import UUID
 import anyio
 import httpx2
 import psycopg
-from fastapi import APIRouter
+import uvicorn
+from fastapi import APIRouter, FastAPI
 from fastapi.responses import HTMLResponse
 from fastapi.testclient import TestClient
 from joserfc import jwt
@@ -30,6 +34,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from teimerr import jobs
 from teimerr.db.database import Database, create_db_engine
 from teimerr.db.models import Client, UserRole
 from teimerr.services import accounts, login_providers, sessions, tokens
@@ -429,3 +434,111 @@ def refresh(
     if refresh_token is not None:
         data["refresh_token"] = refresh_token
     return client.post("/oauth/token", data=data)
+
+
+# The job queue.
+
+
+@asynccontextmanager
+async def running_worker(settings: Settings, database: Database) -> AsyncGenerator[None]:
+    """A worker in the background of this test, stopped when the block ends."""
+    worker = asyncio.create_task(jobs.run_worker(settings, database, signals=False))
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await worker
+
+
+async def eventually(check: Callable[[], bool], within: float = 10) -> None:
+    """Wait until `check` is true; TimeoutError after `within` seconds."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + within
+    while True:
+        if check():
+            return
+        if loop.time() > deadline:
+            raise TimeoutError
+        await asyncio.sleep(0.05)
+
+
+@dataclass(frozen=True)
+class QueuedJob:
+    id: int
+    task_name: str
+    status: str
+    args: dict[str, Any]
+    lock: str | None
+    queueing_lock: str | None
+
+
+def queued_jobs(url: str, task_name: str | None = None) -> list[QueuedJob]:
+    """The jobs in the queue, oldest first, read as the database owner."""
+    with psycopg.connect(url) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, task_name, status::text, args, lock, queueing_lock
+            FROM procrastinate.procrastinate_jobs
+            WHERE %(task_name)s::text IS NULL OR task_name = %(task_name)s
+            ORDER BY id
+            """,
+            {"task_name": task_name},
+        ).fetchall()
+    return [QueuedJob(*row) for row in rows]
+
+
+# Responses that stream: TestClient waits for a response to end, so these run
+# on a real server.
+
+
+@asynccontextmanager
+async def serving(app: FastAPI) -> AsyncGenerator[str]:
+    """Serve the app with uvicorn on a free local port; its base URL."""
+    config = uvicorn.Config(
+        app, host="127.0.0.1", port=0, log_config=None, timeout_graceful_shutdown=1
+    )
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve())
+    try:
+        await eventually(lambda: server.started or task.done())
+        assert server.started, "uvicorn didn't start"
+        port = server.servers[0].sockets[0].getsockname()[1]
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        await task
+
+
+class EventStream:
+    """The events of a server-sent event stream, as the JSON objects in their data."""
+
+    def __init__(self, response: httpx2.Response) -> None:
+        self.response = response
+        self._lines = response.aiter_lines()
+
+    async def next(self, within: float = 5) -> dict[str, Any] | None:
+        """The next event, or None once the server closed the stream. Skips comments."""
+        async with asyncio.timeout(within):
+            data: list[str] = []
+            async for line in self._lines:
+                if line.startswith("data: "):
+                    data.append(line.removeprefix("data: "))
+                elif line == "" and data:
+                    return json.loads("\n".join(data))
+            return None
+
+
+def stall(url: str, job_id: int) -> None:
+    """Make a job look like it was running on a worker that died."""
+    with psycopg.connect(url) as conn:
+        conn.execute("SET search_path = procrastinate")
+        worker_id = conn.execute(
+            "INSERT INTO procrastinate_workers (last_heartbeat) "
+            "VALUES (now() - interval '1 hour') RETURNING id"
+        ).fetchone()
+        assert worker_id is not None
+        conn.execute(
+            "UPDATE procrastinate_jobs SET status = 'doing', worker_id = %s WHERE id = %s",
+            (worker_id[0], job_id),
+        )
