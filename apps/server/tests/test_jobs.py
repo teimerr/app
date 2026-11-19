@@ -9,7 +9,6 @@ from collections import defaultdict
 from collections.abc import AsyncGenerator, Iterable
 from uuid import UUID
 
-import psycopg
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,11 +20,12 @@ from support import (
     make_settings,
     queued_jobs,
     running_worker,
+    stall,
 )
 from teimerr import jobs
 from teimerr.db.database import Database
 from teimerr.db.models import Task, User
-from teimerr.jobs import PeriodicKind, UserScope, user_job
+from teimerr.jobs import PeriodicKind, StalledJobs, UserScope, user_job
 from teimerr.settings import Settings
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
@@ -264,6 +264,18 @@ async def test_a_failing_kind_does_not_stop_the_others(
     assert [event["kind"] for event in logs.events("fan_out_failed")] == ["test_broken"]
 
 
+async def test_a_fan_out_with_nobody_due_logs_nothing(
+    fresh_database: Database, fresh_url: str, logs: LogCapture
+) -> None:
+    kind = PeriodicKind("test_counts", due=_due([]), job=count_tasks)
+
+    result = await jobs.fan_out(fresh_database, [kind])
+
+    assert result.queued == {"test_counts": 0}
+    assert logs.events("fanned_out") == []
+    assert queued_jobs(fresh_url) == []
+
+
 async def test_the_fan_out_queues_again_once_the_jobs_ran(
     fresh_database: Database, fresh_url: str, queue_settings: Settings, users: tuple[UUID, UUID]
 ) -> None:
@@ -281,21 +293,6 @@ async def test_the_fan_out_queues_again_once_the_jobs_ran(
 # The queue's upkeep.
 
 
-def _stall(url: str, job_id: int) -> None:
-    """Make a job look like it was running on a worker that died."""
-    with psycopg.connect(url) as conn:
-        conn.execute("SET search_path = procrastinate")
-        worker_id = conn.execute(
-            "INSERT INTO procrastinate_workers (last_heartbeat) "
-            "VALUES (now() - interval '1 hour') RETURNING id"
-        ).fetchone()
-        assert worker_id is not None
-        conn.execute(
-            "UPDATE procrastinate_jobs SET status = 'doing', worker_id = %s WHERE id = %s",
-            (worker_id[0], job_id),
-        )
-
-
 async def test_a_stalled_job_goes_back_in_the_queue(
     fresh_database: Database, fresh_url: str, queue_settings: Settings, users: tuple[UUID, UUID]
 ) -> None:
@@ -303,12 +300,12 @@ async def test_a_stalled_job_goes_back_in_the_queue(
     async with fresh_database.user_session(alice) as db:
         await slow.defer(db, alice, coalesce=True)
     [job] = queued_jobs(fresh_url)
-    _stall(fresh_url, job.id)
+    stall(fresh_url, job.id)
 
     async with jobs.queue_open(queue_settings):
-        retried = await jobs.retry_stalled_jobs()
+        found = await jobs.retry_stalled_jobs()
 
-    assert retried == 1
+    assert found == StalledJobs(retried=1, failed=0)
     assert [queued.status for queued in queued_jobs(fresh_url)] == ["todo"]
 
 
@@ -319,13 +316,14 @@ async def test_a_stalled_job_already_waiting_again_is_marked_failed(
     async with fresh_database.user_session(alice) as db:
         await slow.defer(db, alice, coalesce=True)
     [stalled] = queued_jobs(fresh_url)
-    _stall(fresh_url, stalled.id)
+    stall(fresh_url, stalled.id)
     async with fresh_database.user_session(alice) as db:
         assert await slow.defer(db, alice, coalesce=True)
 
     async with jobs.queue_open(queue_settings):
-        await jobs.retry_stalled_jobs()
+        found = await jobs.retry_stalled_jobs()
 
+    assert found == StalledJobs(retried=0, failed=1)
     assert [job.status for job in queued_jobs(fresh_url)] == ["failed", "todo"]
 
 

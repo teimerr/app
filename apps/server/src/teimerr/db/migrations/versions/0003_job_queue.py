@@ -68,6 +68,16 @@ _GRANTS = [
     "GRANT USAGE ON SCHEMA procrastinate TO teimerr_queue, teimerr_app, teimerr_system",
     "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA procrastinate TO teimerr_queue",
     "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA procrastinate TO teimerr_queue",
+    # Tables and sequences that later revisions add from Procrastinate's own
+    # migrations reach teimerr_queue too, when the same login creates them.
+    """
+    ALTER DEFAULT PRIVILEGES IN SCHEMA procrastinate
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO teimerr_queue
+    """,
+    """
+    ALTER DEFAULT PRIVILEGES IN SCHEMA procrastinate
+        GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO teimerr_queue
+    """,
     # Queueing a job inserts it, and its 'deferred' event from a trigger, and
     # reads back its id. A coalesced job that is already waiting fails on the
     # queueing lock's unique index, and Postgres names the duplicate key only

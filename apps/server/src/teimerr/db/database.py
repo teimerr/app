@@ -24,11 +24,11 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
-from sqlalchemy import Connection, event, inspect, text
+from sqlalchemy import Connection, CursorResult, Delete, Update, event, inspect, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -200,6 +200,13 @@ def session_user(session: AsyncSession) -> UUID | None:
             return None
         case _:
             raise RuntimeError("Open sessions with Database.user_session() or system_session().")
+
+
+async def rows_affected(session: AsyncSession, statement: Delete | Update) -> int:
+    """Run an UPDATE or DELETE; how many rows it changed, without fetching them."""
+    result = await session.execute(statement)
+    # SQLAlchemy returns a CursorResult for DML, but types it as Result.
+    return cast(CursorResult[Any], result).rowcount
 
 
 async def driver_connection(session: AsyncSession) -> psycopg.AsyncConnection[Any]:

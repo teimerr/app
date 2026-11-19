@@ -19,13 +19,14 @@ from teimerr.observability.error_tracking import init_error_tracking
 from teimerr.observability.logs import configure_logging
 from teimerr.services import setup
 from teimerr.settings import MissingSecretKeyError, Settings
-from teimerr.web.app import create_app
+from teimerr.web.app import Server, create_app
 from teimerr.worker import run as run_worker
 
 # Settings are invalid or missing: the same exit code argparse uses for bad usage.
 EXIT_BAD_SETTINGS = 2
-# On shutdown, open requests get this long; then event streams, which never
-# end by themselves, are cut, and the apps reconnect to another process.
+# uvicorn's exit code when the server fails to start.
+EXIT_STARTUP_FAILED = 3
+# On shutdown, open requests get this long to finish before they are cut.
 _GRACEFUL_SHUTDOWN_SECONDS = 5
 
 
@@ -57,8 +58,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "worker":
         asyncio.run(run_worker(settings))
         return
-    uvicorn.run(
-        create_app(settings),
+    app = create_app(settings)
+    config = uvicorn.Config(
+        app,
         host=args.host,
         port=args.port,
         log_config=None,  # configure_logging owns logging
@@ -70,6 +72,10 @@ def main(argv: list[str] | None = None) -> None:
         proxy_headers=True,
         forwarded_allow_ips=settings.trusted_proxies,
     )
+    server = Server(config, app)
+    server.run()
+    if not server.started:
+        raise SystemExit(EXIT_STARTUP_FAILED)
 
 
 async def _print_setup_code(settings: Settings) -> None:

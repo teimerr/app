@@ -527,3 +527,18 @@ class EventStream:
                 elif line == "" and data:
                     return json.loads("\n".join(data))
             return None
+
+
+def stall(url: str, job_id: int) -> None:
+    """Make a job look like it was running on a worker that died."""
+    with psycopg.connect(url) as conn:
+        conn.execute("SET search_path = procrastinate")
+        worker_id = conn.execute(
+            "INSERT INTO procrastinate_workers (last_heartbeat) "
+            "VALUES (now() - interval '1 hour') RETURNING id"
+        ).fetchone()
+        assert worker_id is not None
+        conn.execute(
+            "UPDATE procrastinate_jobs SET status = 'doing', worker_id = %s WHERE id = %s",
+            (worker_id[0], job_id),
+        )

@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, literal
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teimerr.db.database import rows_affected
 from teimerr.db.models import RateLimit
 from teimerr.services.keys import InstanceKeys
 
@@ -63,7 +64,6 @@ async def hit(db: AsyncSession, keys: InstanceKeys, limit: Limit, client: str) -
 
 async def delete_old(db: AsyncSession) -> int:
     """Windows too old to count. Hits do this as they come; housekeeping, in quiet hours."""
-    deleted = await db.execute(
-        delete(RateLimit).where(RateLimit.window_start < func.now() - _KEEP).returning(RateLimit.id)
+    return await rows_affected(
+        db, delete(RateLimit).where(RateLimit.window_start < func.now() - _KEEP)
     )
-    return len(deleted.all())

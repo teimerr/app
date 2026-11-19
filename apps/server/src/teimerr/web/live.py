@@ -10,7 +10,8 @@ and hands each message to the streams it concerns:
 
 When the connection drops, the hub closes every stream: changes in the
 meantime are lost, so the apps reconnect and refetch. Until it listens again,
-no stream opens.
+no stream opens. The same happens when the server begins to shut down
+(`stop`), so its streams end at once instead of holding up the shutdown.
 """
 
 import asyncio
@@ -19,6 +20,7 @@ from datetime import timedelta
 from uuid import UUID
 
 import psycopg
+import sentry_sdk
 import structlog
 
 from teimerr.services import live_updates
@@ -78,13 +80,14 @@ class LiveHub:
         self._settings = settings
         self._streams: defaultdict[UUID, set[Stream]] = defaultdict(set)
         self._listening = asyncio.Event()
+        self._stopping = False
 
     @property
     def listening(self) -> bool:
         return self._listening.is_set()
 
     async def run(self) -> None:
-        """Listen until cancelled, reconnecting with backoff after a drop."""
+        """Listen until cancelled, reconnecting with backoff after a drop or an error."""
         delay = _RECONNECT_FIRST
         while True:
             try:
@@ -94,23 +97,37 @@ class LiveHub:
                     log.info("live_updates_listening")
                     async for message in messages:
                         self._dispatch(message)
-            except (OSError, TimeoutError, psycopg.Error) as error:
+            except Exception as error:
+                # A dropped connection usually (OSError, TimeoutError, a psycopg
+                # error); anything else is a bug, but must not end live updates
+                # for this process for good.
                 log.warning("live_updates_lost", error=type(error).__name__)
+                if not isinstance(error, (OSError, TimeoutError, psycopg.Error)):
+                    sentry_sdk.capture_exception(error)
             finally:
                 self._listening.clear()
                 self.close_all()
             await asyncio.sleep(delay.total_seconds())
             delay = min(delay * 2, _RECONNECT_MAX)
 
+    def stop(self) -> None:
+        """End every stream and open no more: the server is shutting down."""
+        self._stopping = True
+        self.close_all()
+
     async def open(self, user_id: UUID, session_id: UUID) -> Stream | None:
         """A stream for the session, or None if the hub can't listen right now.
 
         Once this returns a stream, every change committed afterwards reaches it.
         """
+        if self._stopping:
+            return None
         try:
             async with asyncio.timeout(_WAIT_FOR_LISTENING.total_seconds()):
                 await self._listening.wait()
         except TimeoutError:
+            return None
+        if self._stopping:
             return None
         stream = Stream(user_id, session_id)
         self._streams[user_id].add(stream)

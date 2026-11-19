@@ -33,7 +33,7 @@ from uuid import UUID
 import procrastinate
 import sentry_sdk
 import structlog
-from procrastinate.exceptions import AlreadyEnqueued, UniqueViolation
+from procrastinate.exceptions import AlreadyEnqueued, ConnectorException, UniqueViolation
 from procrastinate.jobs import Status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -126,6 +126,7 @@ class SystemJob:
     name: str
     cron: str
     module: str
+    lock: str | None
 
 
 _system_jobs: list[SystemJob] = []
@@ -155,9 +156,10 @@ def user_job(
 
 
 def system_job(name: str, *, cron: str) -> Callable[[SystemJobFunction], SystemJob]:
-    """Register a system job that runs on a schedule, never twice at once.
+    """Register a system job that runs on a schedule.
 
     For `teimerr.worker` only: it is the one place cross-user jobs are defined.
+    A system job must cope with a second run of itself overlapping it.
     """
 
     def register(run: SystemJobFunction) -> SystemJob:
@@ -166,13 +168,15 @@ def system_job(name: str, *, cron: str) -> Callable[[SystemJobFunction], SystemJ
             with structlog.contextvars.bound_contextvars(job=name, job_id=context.job.id):
                 await _reported(run(_database(context)))
 
-        # The lock keeps two runs apart; the queueing lock keeps a backlog,
-        # say after the worker was down, from stacking up runs.
-        registered = queue.task(name=name, pass_context=True, lock=name, queueing_lock=name)(task)
+        # The queueing lock keeps a backlog, say after the worker was down, from
+        # stacking up runs. No lock: a run whose worker died would hold it until
+        # retry_stalled_jobs put the run back, and that job's own stalled run
+        # could never be put back.
+        registered = queue.task(name=name, pass_context=True, queueing_lock=name)(task)
         # Procrastinate types periodic tasks as taking the timestamp positionally;
         # it passes it by keyword.
         queue.periodic(cron=cron)(cast(Any, registered))
-        job = SystemJob(name=name, cron=cron, module=run.__module__)
+        job = SystemJob(name=name, cron=cron, module=run.__module__, lock=registered.lock)
         _system_jobs.append(job)
         return job
 
@@ -253,7 +257,7 @@ async def fan_out(database: Database, kinds: Iterable[PeriodicKind]) -> FanOutRe
             continue
         result.queued[kind.name] = queued
         result.coalesced[kind.name] = len(due) - queued
-    if result.queued or result.failed:
+    if any(result.queued.values()) or result.failed:
         log.info(
             "fanned_out", queued=result.queued, coalesced=result.coalesced, failed=result.failed
         )
@@ -264,24 +268,41 @@ async def fan_out(database: Database, kinds: Iterable[PeriodicKind]) -> FanOutRe
 # on the worker's pool, so only inside the worker.
 
 
-async def retry_stalled_jobs() -> int:
-    """Put back jobs whose worker died while running them; how many.
+@dataclass(frozen=True, slots=True)
+class StalledJobs:
+    retried: int
+    failed: int
+
+
+async def retry_stalled_jobs() -> StalledJobs:
+    """Put back jobs whose worker died while running them.
 
     Such a job stays `doing` and would hold its per-user lock forever. One
     whose user already has the same job waiting is marked failed instead.
     """
     manager = queue.job_manager
-    stalled = list(await manager.get_stalled_jobs())
-    for job in stalled:
+    retried = failed = 0
+    for job in await manager.get_stalled_jobs():
         if job.id is None:
             continue
+        # A ConnectorException below means the job changed under us: an
+        # overlapping run of this job got to it first.
         try:
             await manager.retry_job(job)
+            retried += 1
+            continue
         except UniqueViolation:
+            pass
+        except ConnectorException:
+            continue
+        try:
             await manager.finish_job_by_id_async(job.id, Status.FAILED, delete_job=False)
-    if stalled:
-        log.warning("stalled_jobs_retried", count=len(stalled))
-    return len(stalled)
+            failed += 1
+        except ConnectorException:
+            continue
+    if retried or failed:
+        log.warning("stalled_jobs_found", retried=retried, failed=failed)
+    return StalledJobs(retried=retried, failed=failed)
 
 
 async def delete_old_jobs() -> None:

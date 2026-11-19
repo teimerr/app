@@ -129,11 +129,32 @@ def test_users_and_system_work_may_only_queue_jobs(migrated_database_url: str, r
         )
 
 
+_RUNS_THE_QUEUE = {"SELECT", "INSERT", "UPDATE", "DELETE"}
+_USES_SEQUENCES = {"USAGE", "SELECT", "UPDATE"}
+
+
+def _queue_objects(conn: psycopg.Connection) -> dict[str, str]:
+    rows = conn.execute(
+        "SELECT relname, relkind::text FROM pg_class "
+        "WHERE relnamespace = %s::regnamespace AND relkind IN ('r', 'p', 'S')",
+        (QUEUE_SCHEMA,),
+    ).fetchall()
+    return {str(name): str(kind) for name, kind in rows}
+
+
+def _runs_everything(conn: psycopg.Connection) -> dict[str, set[str]]:
+    return {
+        name: _USES_SEQUENCES if kind == "S" else _RUNS_THE_QUEUE
+        for name, kind in _queue_objects(conn).items()
+    }
+
+
 def test_the_queue_role_runs_the_queue_and_reaches_nothing_else(
     migrated_database_url: str,
 ) -> None:
     with psycopg.connect(migrated_database_url) as conn:
         in_queue = _queue_privileges(conn, QUEUE_ROLE)
+        expected = _runs_everything(conn)
         outside = conn.execute(
             """
             SELECT n.nspname || '.' || c.relname FROM pg_class c
@@ -146,5 +167,15 @@ def test_the_queue_role_runs_the_queue_and_reaches_nothing_else(
             (QUEUE_SCHEMA, QUEUE_ROLE, QUEUE_ROLE),
         ).fetchall()
 
-    assert in_queue["procrastinate_jobs"] >= {"SELECT", "INSERT", "UPDATE", "DELETE"}
+    assert in_queue == expected
     assert outside == [], f"{QUEUE_ROLE} reaches tables outside the queue: {outside}"
+
+
+def test_tables_a_later_migration_adds_reach_the_queue_role(fresh_url: str) -> None:
+    with psycopg.connect(fresh_url) as conn:
+        # As the migrating login, the way a later revision would add them.
+        conn.execute(f"CREATE TABLE {QUEUE_SCHEMA}.added_later (id bigserial PRIMARY KEY)")
+        privileges = _queue_privileges(conn, QUEUE_ROLE)
+
+    assert privileges["added_later"] == _RUNS_THE_QUEUE
+    assert privileges["added_later_id_seq"] == _USES_SEQUENCES

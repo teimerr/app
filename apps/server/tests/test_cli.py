@@ -8,12 +8,24 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 
 import httpx2
 import psycopg
 import pytest
 
-from support import TEST_SECRET_KEY, create_database, drop_database, queued_jobs
+from support import (
+    TEST_BASE_URL,
+    TEST_SECRET_KEY,
+    add_user,
+    create_database,
+    drop_database,
+    make_settings,
+    queued_jobs,
+    sign_in_directly,
+    with_database,
+)
+from teimerr.db.database import Database
 
 STARTUP_TIMEOUT_SECONDS = 20
 
@@ -35,21 +47,24 @@ def _run_teimerr(*args: str, env: dict[str, str]) -> subprocess.Popen[str]:
     )
 
 
+def _wait_for_web(process: subprocess.Popen[str], port: int) -> httpx2.Response:
+    deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+    while True:
+        try:
+            return httpx2.get(f"http://127.0.0.1:{port}/api/server-info")
+        except httpx2.ConnectError:
+            if time.monotonic() > deadline or process.poll() is not None:
+                raise
+            time.sleep(0.1)
+
+
 @pytest.mark.db
 def test_web_serves_the_api_and_logs_only_json(migrated_database_url: str) -> None:
     port = _free_port()
     env = {**os.environ, "DATABASE_URL": migrated_database_url, "SECRET_KEY": TEST_SECRET_KEY}
     process = _run_teimerr("web", "--port", str(port), env=env)
     try:
-        deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
-        while True:
-            try:
-                response = httpx2.get(f"http://127.0.0.1:{port}/api/server-info")
-                break
-            except httpx2.ConnectError:
-                if time.monotonic() > deadline or process.poll() is not None:
-                    raise
-                time.sleep(0.1)
+        response = _wait_for_web(process, port)
         assert response.status_code == 200
     finally:
         process.terminate()
@@ -59,6 +74,51 @@ def test_web_serves_the_api_and_logs_only_json(migrated_database_url: str) -> No
     events = {(line["logger"], line["event"].split(" on ")[0]) for line in lines}
     assert ("uvicorn.error", "Uvicorn running") in events
     assert ("teimerr.web.request_context", "request") in events
+
+
+@pytest.mark.db
+def test_web_ends_event_streams_at_once_on_sigterm(migrated_database_url: str) -> None:
+    settings = make_settings(migrated_database_url)
+
+    async def signed_in(database: Database) -> dict[str, str]:
+        user_id = await add_user(database, f"sigterm-{uuid.uuid4().hex}")
+        return (await sign_in_directly(database, settings, user_id)).headers
+
+    headers = with_database(migrated_database_url, signed_in)
+    port = _free_port()
+    env = {
+        **os.environ,
+        "DATABASE_URL": migrated_database_url,
+        "SECRET_KEY": TEST_SECRET_KEY,
+        "BASE_URL": TEST_BASE_URL,
+    }
+    process = _run_teimerr("web", "--port", str(port), env=env)
+    ended_after = None
+    try:
+        _wait_for_web(process, port)
+        url = f"http://127.0.0.1:{port}/api/v1/events"
+        with httpx2.stream("GET", url, headers=headers, timeout=10) as response:
+            lines = response.iter_lines()
+            assert next(line for line in lines if line.startswith("data:")) == (
+                'data: {"type":"ready"}'
+            )
+            process.send_signal(signal.SIGTERM)
+            started = time.monotonic()
+            for _ in lines:
+                pass
+            ended_after = time.monotonic() - started
+    finally:
+        if ended_after is None:
+            process.send_signal(signal.SIGTERM)
+        _, stderr = process.communicate(timeout=20)
+
+    assert ended_after is not None
+    assert ended_after < 2, f"the stream ended {ended_after:.1f} s after SIGTERM"
+    # uvicorn shuts down cleanly, then raises the signal again for the exit status.
+    assert process.returncode == -signal.SIGTERM, stderr
+    lines = [json.loads(line) for line in stderr.splitlines() if line]
+    assert [line for line in lines if line["level"] == "error"] == []
+    assert any(line["event"].startswith("Finished server process") for line in lines)
 
 
 def _migrate(url: str) -> tuple[int, list[str]]:

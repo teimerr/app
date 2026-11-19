@@ -13,6 +13,7 @@ import structlog
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teimerr.db.database import rows_affected
 from teimerr.db.models import Invite
 from teimerr.services.tokens import hash_secret, new_secret
 
@@ -74,12 +75,9 @@ async def revoke_invite(db: AsyncSession, invite_id: UUID) -> bool:
 
 async def delete_expired(db: AsyncSession) -> int:
     """Invites that expired unused. Used ones stay: they say who invited whom."""
-    deleted = await db.execute(
-        delete(Invite)
-        .where(Invite.used_at.is_(None), Invite.expires_at <= func.now())
-        .returning(Invite.id)
+    return await rows_affected(
+        db, delete(Invite).where(Invite.used_at.is_(None), Invite.expires_at <= func.now())
     )
-    return len(deleted.all())
 
 
 async def is_open(db: AsyncSession, code: str) -> bool:

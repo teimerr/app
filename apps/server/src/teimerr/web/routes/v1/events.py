@@ -10,7 +10,7 @@ open stream, and reconnecting every 15 minutes would cost a refetch each time.
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends
 from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, Field
 
+from teimerr.db.database import Database
 from teimerr.services import sessions
 from teimerr.services.live_updates import Resource
 from teimerr.web.auth import CallerDep, unauthorized
@@ -58,7 +59,8 @@ LiveEvent = Annotated[Ready | Changed | Heartbeat, Field(discriminator="type")]
 @dataclass(slots=True)
 class _OpenStream:
     stream: Stream
-    session_expires_at: datetime
+    # When the session expires, on this process's monotonic clock.
+    session_deadline: float
 
 
 async def _open_stream(
@@ -74,13 +76,23 @@ async def _open_stream(
     try:
         # The stream hears of a session ending only from now on, so check the
         # session again: it may have ended since the token was checked.
-        async with database.user_session(caller.user_id) as db:
-            expires_at = await sessions.active_until(db, caller.session_id)
-        if expires_at is None:
+        deadline = await _session_deadline(database, stream)
+        if deadline is None:
             raise unauthorized("This session was signed out.")
-        yield _OpenStream(stream, expires_at)
+        yield _OpenStream(stream, deadline)
     finally:
         hub.discard(stream)
+
+
+async def _session_deadline(database: Database, stream: Stream) -> float | None:
+    """When the stream's session expires, unless refreshed; None if it has ended.
+
+    The database measures the time left, so this process's clock can't
+    disagree with it about when that is.
+    """
+    async with database.user_session(stream.user_id) as db:
+        left = await sessions.time_left(db, stream.session_id)
+    return None if left is None else asyncio.get_running_loop().time() + left.total_seconds()
 
 
 @router.get("", response_class=EventSourceResponse)
@@ -96,21 +108,22 @@ async def events(
     (reconnect with backoff; a 503 means try again shortly).
     """
     stream = opened.stream
+    loop = asyncio.get_running_loop()
     yield Ready(type="ready")
     while True:
-        if datetime.now(UTC) >= opened.session_expires_at:
+        if loop.time() >= opened.session_deadline:
             # Expired, unless the device refreshed its tokens in the meantime.
-            async with database.user_session(stream.user_id) as db:
-                expires_at = await sessions.active_until(db, stream.session_id)
-            if expires_at is None:
+            deadline = await _session_deadline(database, stream)
+            if deadline is None:
                 return
-            opened.session_expires_at = expires_at
-        wait = min(HEARTBEAT, opened.session_expires_at - datetime.now(UTC))
+            opened.session_deadline = deadline
+        until_expiry = opened.session_deadline - loop.time()
+        heartbeat_due = HEARTBEAT.total_seconds() <= until_expiry
         try:
-            async with asyncio.timeout(max(wait.total_seconds(), 0)):
+            async with asyncio.timeout(min(HEARTBEAT.total_seconds(), max(until_expiry, 0))):
                 change = await stream.next()
         except TimeoutError:
-            if wait == HEARTBEAT:
+            if heartbeat_due:
                 yield Heartbeat(type="heartbeat")
             continue
         if change is None:

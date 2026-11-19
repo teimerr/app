@@ -1,11 +1,13 @@
 import asyncio
 import contextlib
+import socket
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any, override
 
 import httpx2
 import structlog
+import uvicorn
 from fastapi import FastAPI
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -91,6 +93,26 @@ def create_app(
     app.include_router(v1.router)
     app.include_router(oauth.router)
     return app
+
+
+class Server(uvicorn.Server):
+    """uvicorn, ending the app's event streams as soon as shutdown begins.
+
+    They never end by themselves, so uvicorn would otherwise wait for them
+    until its graceful timeout and then cut them. Ended at once, the apps
+    reconnect to another process.
+    """
+
+    def __init__(self, config: uvicorn.Config, app: FastAPI) -> None:
+        super().__init__(config)
+        self._app = app
+
+    @override
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        hub = getattr(self._app.state, "live_hub", None)
+        if isinstance(hub, LiveHub):
+            hub.stop()
+        await super().shutdown(sockets)
 
 
 async def _log_first_start_code(database: Database, settings: Settings) -> None:

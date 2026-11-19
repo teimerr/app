@@ -21,6 +21,7 @@ import structlog
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teimerr.db.database import rows_affected
 from teimerr.db.models import Client, DeviceSession, RefreshToken
 from teimerr.services import live_updates
 from teimerr.services.tokens import hash_secret
@@ -188,13 +189,19 @@ async def revoke_session(db: AsyncSession, session_id: UUID) -> bool:
 
 
 async def is_active(db: AsyncSession, session_id: UUID) -> bool:
-    return await active_until(db, session_id) is not None
+    return await time_left(db, session_id) is not None
 
 
-async def active_until(db: AsyncSession, session_id: UUID) -> datetime | None:
-    """When an active session expires unless refreshed before; None if it isn't active."""
+async def time_left(db: AsyncSession, session_id: UUID) -> timedelta | None:
+    """How long an active session lasts unless refreshed; None if it isn't active.
+
+    Measured by the database's clock, which decides expiry, so a web
+    process whose clock differs still waits the right time.
+    """
     return await db.scalar(
-        select(DeviceSession.expires_at).where(DeviceSession.id == session_id, *_active())
+        select(DeviceSession.expires_at - func.now()).where(
+            DeviceSession.id == session_id, *_active()
+        )
     )
 
 
@@ -203,12 +210,12 @@ async def delete_ended(db: AsyncSession) -> int:
 
     Their streams are closed already: at revocation, or by the stream itself at expiry.
     """
-    deleted = await db.execute(
-        delete(DeviceSession)
-        .where(or_(DeviceSession.revoked_at.is_not(None), DeviceSession.expires_at <= func.now()))
-        .returning(DeviceSession.id)
+    return await rows_affected(
+        db,
+        delete(DeviceSession).where(
+            or_(DeviceSession.revoked_at.is_not(None), DeviceSession.expires_at <= func.now())
+        ),
     )
-    return len(deleted.all())
 
 
 async def list_sessions(db: AsyncSession) -> list[SessionInfo]:

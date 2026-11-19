@@ -134,3 +134,36 @@ async def test_a_stream_that_falls_far_behind_is_closed() -> None:
 
     assert stream.closed
     assert await _next(stream) is None
+
+
+async def test_an_unexpected_error_does_not_end_live_updates(
+    hub: LiveHub, database: Database, alice: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = await _open(hub, alice)
+    dispatch = LiveHub._dispatch  # pyright: ignore[reportPrivateUsage]
+    broken: list[object] = []
+
+    def dispatch_with_a_bug(self: LiveHub, message: live_updates.Message) -> None:
+        if not broken:
+            broken.append(message)
+            raise RuntimeError("a bug")
+        dispatch(self, message)
+
+    monkeypatch.setattr(LiveHub, "_dispatch", dispatch_with_a_bug)
+    await _notify(database, alice, uuid.uuid7())
+
+    assert await _next(before) is None
+    await eventually(lambda: hub.listening)
+    after = await _open(hub, alice)
+    task_id = uuid.uuid7()
+    await _notify(database, alice, task_id)
+    assert await _next(after) == Changed(user_id=alice, resource="task", id=task_id)
+
+
+async def test_stopping_ends_every_stream_and_opens_no_more(hub: LiveHub, alice: uuid.UUID) -> None:
+    stream = await _open(hub, alice)
+
+    hub.stop()
+
+    assert await _next(stream) is None
+    assert await hub.open(alice, uuid.uuid7()) is None
