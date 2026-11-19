@@ -13,6 +13,7 @@ from teimerr.db.database import Database, create_db_engine
 from teimerr.services import setup
 from teimerr.services.keys import InstanceKeys
 from teimerr.settings import Settings
+from teimerr.web.auth import install_rate_limit_handler
 from teimerr.web.errors import PROBLEM_RESPONSES, install_error_handlers, use_problem_media_type
 from teimerr.web.flow import FlowCookieMiddleware
 from teimerr.web.oauth.providers import LoginProviders
@@ -75,6 +76,7 @@ def create_app(
         lifespan=lifespan,
     )
     install_error_handlers(app)
+    install_rate_limit_handler(app)
     app.add_middleware(FlowCookieMiddleware)
     app.add_middleware(RequestContextMiddleware)
     app.include_router(health.router)

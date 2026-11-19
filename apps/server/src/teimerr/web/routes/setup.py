@@ -83,7 +83,7 @@ async def _open(request: Request, database: Database, code: str) -> Response:
     return RedirectResponse("/setup/provider", status_code=303)
 
 
-@router.get("/setup", dependencies=[rate_limited(rate_limits.SETUP)])
+@router.get("/setup", dependencies=[rate_limited(rate_limits.SETUP, answer="page")])
 async def setup_page(request: Request, database: DatabaseDep) -> Response:
     if code := request.query_params.get("code"):
         # The admin screen's link carries its code.
@@ -91,7 +91,7 @@ async def setup_page(request: Request, database: DatabaseDep) -> Response:
     return pages.page("setup_code.html", title="Set up", error=None)
 
 
-@router.post("/setup", dependencies=[rate_limited(rate_limits.SETUP)])
+@router.post("/setup", dependencies=[rate_limited(rate_limits.SETUP, answer="page")])
 async def enter_code(request: Request, database: DatabaseDep, settings: SettingsDep) -> Response:
     if not _from_this_server(request, settings.base_url):
         return _cross_site()
@@ -113,7 +113,7 @@ def _provider_form(
     )
 
 
-@router.get("/setup/provider")
+@router.get("/setup/provider", dependencies=[rate_limited(rate_limits.SETUP, answer="page")])
 async def provider_form(
     request: Request, database: DatabaseDep, providers: LoginProvidersDep
 ) -> Response:
@@ -122,7 +122,7 @@ async def provider_form(
     return _provider_form(providers)
 
 
-@router.post("/setup/provider", dependencies=[rate_limited(rate_limits.SETUP)])
+@router.post("/setup/provider", dependencies=[rate_limited(rate_limits.SETUP, answer="page")])
 async def test_provider(
     request: Request,
     database: DatabaseDep,

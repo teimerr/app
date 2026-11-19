@@ -21,7 +21,7 @@ def invite_url(base_url: str, code: str) -> str:
     return f"{base_url}/invite?{urlencode({'code': code})}"
 
 
-@router.get("/invite", dependencies=[rate_limited(rate_limits.LOGIN)])
+@router.get("/invite", dependencies=[rate_limited(rate_limits.LOGIN, answer="page")])
 async def invite(request: Request, database: DatabaseDep, settings: SettingsDep) -> Response:
     code = request.query_params.get("code", "")
     async with database.system_session() as db:

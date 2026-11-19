@@ -83,6 +83,17 @@ def test_an_app_signs_in_and_calls_the_api(
     ]
 
 
+def test_google_s_metadata_and_keys_are_fetched_once(
+    browser: TestClient, google: FakeGoogle, migrated_database_url: str
+) -> None:
+    for _ in range(2):
+        _signed_in(browser, google, migrated_database_url)
+
+    assert google.requests.count("/.well-known/openid-configuration") == 1
+    assert google.requests.count("/oauth2/v3/certs") == 1
+    assert google.requests.count("/token") == 2
+
+
 def test_a_code_works_once(
     browser: TestClient, google: FakeGoogle, migrated_database_url: str
 ) -> None:
@@ -413,6 +424,28 @@ def test_the_web_app_never_sees_its_refresh_token(
     )
     assert 'teimerr_refresh=""' in signed_out.headers["set-cookie"]
     assert refresh(browser, None, client_id="teimerr-web").status_code == 400
+
+
+def test_a_tab_that_loses_a_refresh_race_keeps_the_new_cookie(
+    browser: TestClient, google: FakeGoogle, migrated_database_url: str
+) -> None:
+    sub = _new_sub()
+    _user(migrated_database_url, sub)
+    location, verifier = browser_sign_in(browser, google, sub=sub, client=WEB_CLIENT)
+    swapped = swap_code(browser, location, verifier, app=WEB_CLIENT)
+    old_cookie = swapped.cookies["teimerr_refresh"]
+    refresh(browser, None, client_id="teimerr-web")
+
+    # The other tab still sends the cookie it had when it started.
+    raced = browser.post(
+        "/oauth/token",
+        data={"grant_type": "refresh_token", "client_id": "teimerr-web"},
+        headers={"Cookie": f"teimerr_refresh={old_cookie}"},
+    )
+
+    assert raced.status_code == 400
+    assert "set-cookie" not in raced.headers
+    assert refresh(browser, None, client_id="teimerr-web").status_code == 200
 
 
 def test_deleting_the_account_ends_every_session(

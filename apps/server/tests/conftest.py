@@ -63,6 +63,17 @@ def migrated_database_url(database_url: str) -> Generator[str]:
 
 
 @pytest.fixture
+def fresh_url(database_url: str) -> Generator[str]:
+    """A database of its own for one test: a new instance, without users or providers."""
+    url = create_database(database_url)
+    try:
+        upgrade(make_settings(url).sqlalchemy_url)
+        yield url
+    finally:
+        drop_database(database_url, url)
+
+
+@pytest.fixture
 async def database(migrated_database_url: str) -> AsyncGenerator[Database]:
     db = Database(create_db_engine(make_settings(migrated_database_url)))
     try:

@@ -1,16 +1,20 @@
 """Sessions, rate limits and setup codes, below the HTTP layer."""
 
+import asyncio
 import uuid
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 
+import anyio
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
-from support import make_settings
-from teimerr.db.database import Database
-from teimerr.db.models import DeviceSession, Invite
+from support import identity, make_settings
+from teimerr.db.database import Database, create_db_engine
+from teimerr.db.models import DeviceSession, Invite, User
 from teimerr.services import rate_limits, sessions, setup
 from teimerr.services.keys import InstanceKeys
+from teimerr.services.login_providers import ProviderConfig
 from teimerr.services.rate_limits import Limit
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
@@ -103,3 +107,63 @@ async def test_orm_rows_take_python_values_only(database: Database, alice: uuid.
 
     async with database.system_session() as db:
         assert (await db.scalars(select(Invite).where(Invite.created_by == alice))).all() == []
+
+
+async def _waiting_for_a_lock(database: Database) -> bool:
+    async with database.engine.connect() as connection:
+        waiting = await connection.scalar(
+            text("SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype = 'transactionid'")
+        )
+    return bool(waiting)
+
+
+async def test_two_refreshes_with_one_token_cannot_both_win(
+    database: Database, alice: uuid.UUID
+) -> None:
+    _, refresh_token = await _session(database, alice)
+
+    async def second_refresh() -> sessions.RefreshGrant | None:
+        async with database.system_session() as db:
+            return await sessions.use_refresh_token(db, refresh_token)
+
+    async with database.system_session() as first:
+        grant = await sessions.use_refresh_token(first, refresh_token)
+        assert grant is not None
+        second = asyncio.create_task(second_refresh())
+        with anyio.fail_after(5):
+            # Polls Postgres, which can't set an Event when the lock wait starts.
+            while not await _waiting_for_a_lock(database):  # noqa: ASYNC110
+                await anyio.sleep(0.01)
+        await sessions.rotate_refresh_token(first, grant, f"next-{uuid.uuid4().hex}")
+
+    assert await second is None
+
+
+@pytest.fixture
+async def fresh_database(fresh_url: str) -> AsyncGenerator[Database]:
+    database = Database(create_db_engine(make_settings(fresh_url)))
+    try:
+        yield database
+    finally:
+        await database.dispose()
+
+
+async def test_two_setups_at_once_make_one_first_admin(fresh_database: Database) -> None:
+    keys = InstanceKeys.from_settings(make_settings("postgresql://unused/db"))
+    config = ProviderConfig("google", "client-id", "client-secret")
+    async with fresh_database.system_session() as db:
+        codes = [await setup.issue(db, "start") for _ in range(2)]
+        grants = [await setup.check(db, issued.code) for issued in codes]
+
+    async def finish(index: int) -> setup.SetupResult | None:
+        grant = grants[index]
+        assert grant is not None
+        async with fresh_database.system_session() as db:
+            return await setup.complete(db, keys, grant.code_id, config, identity(f"admin-{index}"))
+
+    results = await asyncio.gather(finish(0), finish(1))
+
+    assert sorted(result is None for result in results) == [False, True]
+    async with fresh_database.system_session() as db:
+        roles = (await db.scalars(select(User.role))).all()
+    assert roles == ["admin"]

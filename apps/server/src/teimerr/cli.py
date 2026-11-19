@@ -18,7 +18,7 @@ from teimerr.db.migrate import upgrade
 from teimerr.observability.error_tracking import init_error_tracking
 from teimerr.observability.logs import configure_logging
 from teimerr.services import setup
-from teimerr.settings import Settings
+from teimerr.settings import MissingSecretKeyError, Settings
 from teimerr.web.app import create_app
 
 # Settings are invalid or missing: the same exit code argparse uses for bad usage.
@@ -38,6 +38,9 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     settings = _load_settings()
+    if args.command != "migrate" and settings.secret_key is None:
+        sys.stderr.write(f"Invalid settings in the environment:\n  {MissingSecretKeyError()}\n")
+        raise SystemExit(EXIT_BAD_SETTINGS)
     configure_logging(settings.log_level, settings.log_format)
     init_error_tracking(settings)
     if args.command == "migrate":

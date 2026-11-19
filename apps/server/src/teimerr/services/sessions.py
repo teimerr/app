@@ -26,8 +26,9 @@ from teimerr.services.tokens import hash_secret
 SESSION_IDLE = timedelta(days=90)
 # Two refreshes this close together are one client racing itself.
 REUSE_GRACE = timedelta(seconds=10)
-# Used tokens are kept this long to recognize them when they come back.
-USED_TOKEN_RETENTION = timedelta(days=30)
+# Used tokens are kept as long as a quiet device could still come back with
+# one: a device that hasn't refreshed for this long has a dead session anyway.
+USED_TOKEN_RETENTION = SESSION_IDLE
 
 log = structlog.stdlib.get_logger(__name__)
 
@@ -95,8 +96,10 @@ async def use_refresh_token(db: AsyncSession, refresh_token: str) -> RefreshGran
                 ),
             )
             .where(RefreshToken.token_hash == hash_secret(refresh_token), *_active())
-            # Concurrent refreshes of one session take turns.
-            .with_for_update(of=DeviceSession)
+            # Concurrent refreshes of one session take turns. Both rows are locked:
+            # after waiting, Postgres re-reads only locked rows, and the token's
+            # used_at is what tells the second refresh it lost.
+            .with_for_update(of=(DeviceSession, RefreshToken))
         )
     ).one_or_none()
     if row is None:

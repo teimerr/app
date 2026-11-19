@@ -31,8 +31,9 @@ class Limit:
 LOGIN = Limit("login", hits=30, window=timedelta(minutes=1))
 # Token swaps and refreshes. Many devices behind one address (an office) share it.
 TOKEN = Limit("token", hits=120, window=timedelta(minutes=1))
-# Setup code attempts. Codes can't be guessed; this keeps the log quiet.
-SETUP = Limit("setup", hits=10, window=timedelta(minutes=10))
+# The setup pages: a few attempts at a code or a client, page views included.
+# Codes can't be guessed; this keeps the log quiet.
+SETUP = Limit("setup", hits=30, window=timedelta(minutes=10))
 
 
 async def hit(db: AsyncSession, keys: InstanceKeys, limit: Limit, client: str) -> int | None:

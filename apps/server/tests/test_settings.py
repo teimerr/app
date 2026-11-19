@@ -1,7 +1,8 @@
 import pytest
 from pydantic import ValidationError
 
-from teimerr.settings import Settings
+from teimerr.services.keys import InstanceKeys
+from teimerr.settings import MissingSecretKeyError, Settings
 
 DATABASE_URL = "postgresql://teimerr:hunter2@db:5432/teimerr"
 SECRET_KEY = "a-random-secret-that-is-long-enough-123"  # noqa: S105 - test value
@@ -114,7 +115,7 @@ def test_log_settings_ignore_case(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.log_format == "console"
 
 
-def test_the_secret_key_is_required_and_long(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_secret_key_must_be_long(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
     monkeypatch.setenv("SECRET_KEY", "too-short")
 
@@ -122,9 +123,16 @@ def test_the_secret_key_is_required_and_long(monkeypatch: pytest.MonkeyPatch) ->
         Settings.from_env()
 
     assert "too-short" not in str(error.value)
+
+
+def test_only_the_keys_need_the_secret_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
     monkeypatch.delenv("SECRET_KEY")
-    with pytest.raises(ValidationError, match="secret_key"):
-        Settings.from_env()
+
+    settings = Settings.from_env()
+
+    with pytest.raises(MissingSecretKeyError, match="openssl rand"):
+        InstanceKeys.from_settings(settings)
 
 
 def test_the_secret_key_never_shows_in_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,7 +141,7 @@ def test_the_secret_key_never_shows_in_the_settings(monkeypatch: pytest.MonkeyPa
     settings = Settings.from_env()
 
     assert SECRET_KEY not in repr(settings)
-    assert settings.secret_key.get_secret_value() == SECRET_KEY
+    assert settings.instance_secret == SECRET_KEY.encode()
 
 
 @pytest.mark.parametrize(

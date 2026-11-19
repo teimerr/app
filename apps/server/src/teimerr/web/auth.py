@@ -7,18 +7,20 @@ token expires.
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import structlog
-from fastapi import Depends, Request
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from teimerr.services import accounts, rate_limits, sessions
 from teimerr.services.rate_limits import Limit
 from teimerr.services.tokens import verify_access_token
+from teimerr.web import pages
 from teimerr.web.deps import DatabaseDep, KeysDep, SettingsDep
-from teimerr.web.errors import ApiError
+from teimerr.web.errors import ApiError, problem_response
 
 _bearer = HTTPBearer(
     auto_error=False, description="An access token from /oauth/token, valid for 15 minutes"
@@ -70,8 +72,24 @@ async def get_admin(caller: CallerDep, database: DatabaseDep) -> Caller:
 AdminDep = Annotated[Caller, Depends(get_admin)]
 
 
-def rate_limited(limit: Limit) -> Any:
-    """A route dependency that answers 429 once an address goes over `limit`."""
+type Answer = Literal["api", "oauth", "page"]
+
+
+class RateLimitedError(Exception):
+    """An address went over a limit. Answered in the form its route speaks."""
+
+    def __init__(self, retry_after: int, answer: Answer) -> None:
+        super().__init__(retry_after, answer)
+        self.retry_after = retry_after
+        self.answer = answer
+
+
+def rate_limited(limit: Limit, *, answer: Answer) -> Any:
+    """A route dependency that answers 429 once an address goes over `limit`.
+
+    `answer` is how the route reports errors: a problem (API), an OAuth error
+    (/oauth/token, /oauth/revoke) or an HTML page (login, setup, invite).
+    """
 
     async def check(request: Request, database: DatabaseDep, keys: KeysDep) -> None:
         # The proxy's X-Forwarded-For when it is trusted (TRUSTED_PROXIES), else the peer.
@@ -80,11 +98,27 @@ def rate_limited(limit: Limit) -> Any:
             retry_after = await rate_limits.hit(db, keys, limit, client)
         if retry_after is not None:
             log.warning("rate_limited", limit=limit.name)
-            raise ApiError(
-                429,
-                "Too many requests. Try again shortly.",
-                headers={"Retry-After": str(retry_after)},
-            )
+            raise RateLimitedError(retry_after, answer)
 
     dependency: Callable[..., Awaitable[None]] = check
     return Depends(dependency)
+
+
+_SLOW_DOWN = "Too many requests from this network. Try again shortly."
+
+
+def install_rate_limit_handler(app: FastAPI) -> None:
+    @app.exception_handler(RateLimitedError)
+    async def rate_limited_handler(_request: Request, error: RateLimitedError) -> Response:
+        headers = {"Retry-After": str(error.retry_after)}
+        if error.answer == "oauth":
+            return JSONResponse(
+                {"error": "temporarily_unavailable", "error_description": _SLOW_DOWN},
+                status_code=429,
+                headers={**headers, "Cache-Control": "no-store"},
+            )
+        if error.answer == "page":
+            response = pages.message("Slow down", _SLOW_DOWN, status=429)
+            response.headers.update(headers)
+            return response
+        return problem_response(429, _SLOW_DOWN, headers=headers)

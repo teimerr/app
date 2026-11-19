@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teimerr.db.models import SetupCode, SetupPurpose
@@ -41,6 +41,8 @@ _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _CODE_LENGTH = 20  # 100 bits
 _GROUP = 5
 _TYPOS = str.maketrans({"I": "1", "L": "1", "O": "0", "U": "V"})
+# pg_advisory_xact_lock key for finishing setup; the migrations use another.
+_SETUP_LOCK = 0x7465_696D_5345_5450  # "teimSETP"
 
 log = structlog.stdlib.get_logger(__name__)
 
@@ -131,6 +133,9 @@ async def complete(
     - with an admin's link: nobody changes. A login new to the instance stays
       unknown, so testing with someone else's account gives them nothing.
     """
+    # One setup finishes at a time: two people with two first-start codes must
+    # not both find no users and both become the first admin.
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _SETUP_LOCK})
     grant = await _find(db, SetupCode.id == code_id, lock=True)
     if grant is None:
         return None

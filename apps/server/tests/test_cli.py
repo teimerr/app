@@ -61,8 +61,8 @@ def test_web_serves_the_api_and_logs_only_json(migrated_database_url: str) -> No
 
 def _migrate(url: str) -> tuple[int, list[str]]:
     """Runs `teimerr migrate`; returns the exit code and the logged events."""
-    env = {**os.environ, "DATABASE_URL": url, "SECRET_KEY": TEST_SECRET_KEY}
-    process = _run_teimerr("migrate", env=env)
+    # No SECRET_KEY: migrations don't need it (decision 0020).
+    process = _run_teimerr("migrate", env={**os.environ, "DATABASE_URL": url})
     _, stderr = process.communicate(timeout=60)
     return process.returncode, [str(json.loads(line)["event"]) for line in stderr.splitlines()]
 
@@ -115,3 +115,13 @@ def test_setup_code_prints_a_code_that_opens_setup(migrated_database_url: str) -
     assert "Open https://teimerr.example/setup and enter this code" in stdout
     code = next(line.strip() for line in stdout.splitlines() if line.startswith("    "))
     assert re.fullmatch(r"[0-9A-Z]{5}(-[0-9A-Z]{5}){3}", code)
+
+
+@pytest.mark.parametrize("command", ["web", "setup-code"])
+def test_web_and_setup_code_need_the_secret_key(command: str) -> None:
+    env = {k: v for k, v in os.environ.items() if k != "SECRET_KEY"}
+    process = _run_teimerr(command, env={**env, "DATABASE_URL": "postgresql://u@db/teimerr"})
+    _, stderr = process.communicate(timeout=30)
+
+    assert process.returncode == 2
+    assert "SECRET_KEY is required" in stderr

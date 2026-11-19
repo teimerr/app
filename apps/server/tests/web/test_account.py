@@ -15,6 +15,7 @@ from support import (
 )
 from teimerr.db.database import Database
 from teimerr.db.models import Client, UserRole
+from teimerr.services import rate_limits
 from teimerr.services.keys import InstanceKeys
 from teimerr.services.tokens import issue_access_token
 from teimerr.settings import Settings
@@ -189,12 +190,25 @@ def test_an_admin_link_opens_setup(
     assert (opened.status_code, opened.headers["location"]) == (303, "/setup/provider")
 
 
-def test_login_routes_answer_429_once_an_address_sends_too_many(client: TestClient) -> None:
-    statuses = [client.post("/setup", data={"code": "x"}).status_code for _ in range(10)]
+def test_pages_answer_429_with_a_page(client: TestClient) -> None:
+    limit = rate_limits.SETUP.hits
+    statuses = {client.post("/setup", data={"code": "x"}).status_code for _ in range(limit)}
 
     limited = client.post("/setup", data={"code": "x"})
 
-    assert statuses == [400] * 10
+    assert statuses == {400}
     assert limited.status_code == 429
-    assert limited.headers["content-type"] == "application/problem+json"
+    assert limited.headers["content-type"].startswith("text/html")
     assert 1 <= int(limited.headers["retry-after"]) <= 600
+
+
+def test_oauth_endpoints_answer_429_with_an_oauth_error(client: TestClient) -> None:
+    form = {"grant_type": "refresh_token", "refresh_token": "x", "client_id": "teimerr-ios"}
+    for _ in range(rate_limits.TOKEN.hits):
+        assert client.post("/oauth/token", data=form).status_code == 400
+
+    limited = client.post("/oauth/token", data=form)
+
+    assert limited.status_code == 429
+    assert limited.json()["error"] == "temporarily_unavailable"
+    assert int(limited.headers["retry-after"]) >= 1

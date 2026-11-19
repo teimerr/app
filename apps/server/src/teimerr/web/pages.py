@@ -21,7 +21,10 @@ _PAGE_HEADERS = {
     ),
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
+    # Not no-referrer: under it, browsers send `Origin: null` with form posts,
+    # and the setup forms' origin check would refuse the server's own pages.
+    # same-origin still tells other sites (the login provider) nothing.
+    "Referrer-Policy": "same-origin",
     "Cache-Control": "no-store",
 }
 

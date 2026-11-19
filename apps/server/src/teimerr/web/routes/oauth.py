@@ -81,7 +81,7 @@ async def provider_config(database: DatabaseDep, keys: KeysDep, kind: str) -> Pr
             return None
 
 
-@router.get("/oauth/authorize", dependencies=[rate_limited(rate_limits.LOGIN)])
+@router.get("/oauth/authorize", dependencies=[rate_limited(rate_limits.LOGIN, answer="page")])
 async def authorize(
     request: Request, database: DatabaseDep, settings: SettingsDep, server: OAuthServerDep
 ) -> Response:
@@ -105,7 +105,7 @@ async def authorize(
     )
 
 
-@router.get("/oauth/login/{kind}", dependencies=[rate_limited(rate_limits.LOGIN)])
+@router.get("/oauth/login/{kind}", dependencies=[rate_limited(rate_limits.LOGIN, answer="page")])
 async def login(
     kind: str,
     request: Request,
@@ -127,7 +127,7 @@ async def login(
         return pages.message("Can't sign in right now", str(error), status=502)
 
 
-@router.get("/oauth/callback/{kind}", dependencies=[rate_limited(rate_limits.LOGIN)])
+@router.get("/oauth/callback/{kind}", dependencies=[rate_limited(rate_limits.LOGIN, answer="page")])
 async def callback(
     kind: str,
     request: Request,
@@ -165,7 +165,7 @@ async def callback(
     return RedirectResponse(location, status_code=302)
 
 
-@router.post("/oauth/token", dependencies=[rate_limited(rate_limits.TOKEN)])
+@router.post("/oauth/token", dependencies=[rate_limited(rate_limits.TOKEN, answer="oauth")])
 async def token(
     request: Request, database: DatabaseDep, settings: SettingsDep, server: OAuthServerDep
 ) -> Response:
@@ -192,12 +192,12 @@ async def token(
             httponly=True,
             samesite="strict",
         )
-    elif web and refreshing and result.status != 200:
-        _forget_refresh_token(response, settings.https)
+    # A refused refresh leaves the cookie alone: it may be the loser of a race
+    # between two tabs, whose winner has just set the new token.
     return response
 
 
-@router.post("/oauth/revoke", dependencies=[rate_limited(rate_limits.TOKEN)])
+@router.post("/oauth/revoke", dependencies=[rate_limited(rate_limits.TOKEN, answer="oauth")])
 async def revoke(
     request: Request, database: DatabaseDep, settings: SettingsDep, server: OAuthServerDep
 ) -> Response:

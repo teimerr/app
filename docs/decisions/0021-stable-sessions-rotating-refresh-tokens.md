@@ -13,11 +13,12 @@
 - `refresh_tokens` keeps one row per token a session was given: the hash, and when it was used. The unused one is current.
 - A refresh locks the session row, marks the presented token used, and stores a new one, all in one transaction.
 - A used token that comes back revokes the session. The exception is a token used less than 10 seconds earlier: that is one client racing itself (two tabs, or a retry), and that request is refused without revoking anything.
-- Used tokens are kept 30 days, then deleted during the session's next refresh. Sessions end after 90 days without a refresh.
+- Sessions end after 90 days without a refresh. Used tokens are kept as long, then deleted during the session's next refresh: a device quiet for longer has nothing to come back to.
 - The API also checks on every request that the access token's session is still active, so revoking a session or deleting the account works at once, not after up to 15 minutes.
 
 ## Consequences
 
 - One indexed lookup per API request, for immediate revocation.
+- `refresh_tokens` grows with use: one row per refresh, at most one per 15 minutes of use per device, kept 90 days.
 - A thief who refreshes twice within 10 seconds of the legitimate client's last refresh isn't caught. The thief needs the current token for that, and the next legitimate refresh then fails, which signs the device out.
 - Apps should still send one refresh at a time; the app skeleton (0.7) has to.

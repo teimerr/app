@@ -18,4 +18,4 @@ The plan lists a token signing key and a key that encrypts stored credentials as
 - Self-hosters generate one value. Hosted keeps it in the ops repo's secrets.
 - Changing `SECRET_KEY` makes stored client secrets unreadable. Nobody can sign in until an admin enters the provider again through `teimerr setup-code`. Access tokens signed with the old key fail, and apps refresh them; refresh tokens are random, not derived, so sessions survive.
 - Rotation without that step (old and new keys side by side) arrives with connected accounts in Phase 2, which store tokens that can't be re-entered by hand.
-- `teimerr migrate` needs `SECRET_KEY` too, since all commands read one settings model.
+- `teimerr migrate` doesn't need it, so a migration job can run without the secret. `teimerr web` and `teimerr setup-code` refuse to start without it.

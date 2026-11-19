@@ -49,7 +49,7 @@ class InstanceKeys:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
-        secret = settings.secret_key.get_secret_value().encode()
+        secret = settings.instance_secret
         credentials = Fernet(base64.urlsafe_b64encode(_derive(secret, "credential encryption")))
         return cls(
             signing_key=Ed25519PrivateKey.from_private_bytes(_derive(secret, "access tokens")),

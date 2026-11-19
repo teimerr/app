@@ -25,6 +25,14 @@ MIN_SECRET_KEY_LENGTH = 32
 type SignupMode = Literal["open", "invite"]
 
 
+class MissingSecretKeyError(Exception):
+    def __init__(self) -> None:
+        super().__init__(
+            "SECRET_KEY is required: set it to at least 32 random characters, "
+            "e.g. from `openssl rand -base64 32`"
+        )
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         # `SENTRY_DSN=` in an .env file means "not set", not an empty DSN.
@@ -58,8 +66,9 @@ class Settings(BaseSettings):
         default="http://localhost:8000",
         description="The address people and apps reach this server at, e.g. https://teimerr.example",
     )
-    secret_key: SecretStr = Field(
-        description="A random secret of at least 32 characters; tokens and stored secrets use it",
+    secret_key: SecretStr | None = Field(
+        default=None,
+        description="A random secret of at least 32 characters; `web` and `setup-code` need it",
     )
     signup_mode: SignupMode = Field(
         default="invite",
@@ -134,8 +143,8 @@ class Settings(BaseSettings):
 
     @field_validator("secret_key")
     @classmethod
-    def _long_enough(cls, value: SecretStr) -> SecretStr:
-        if len(value.get_secret_value()) < MIN_SECRET_KEY_LENGTH:
+    def _long_enough(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < MIN_SECRET_KEY_LENGTH:
             raise ValueError(
                 f"use at least {MIN_SECRET_KEY_LENGTH} random characters, "
                 "e.g. from `openssl rand -base64 32`"
@@ -159,6 +168,13 @@ class Settings(BaseSettings):
             except ValueError:
                 raise ValueError(f"{entry!r} is not an address or network") from None
         return ",".join(entries)
+
+    @property
+    def instance_secret(self) -> bytes:
+        """SECRET_KEY, which every command but `migrate` needs (decision 0020)."""
+        if self.secret_key is None:
+            raise MissingSecretKeyError
+        return self.secret_key.get_secret_value().encode()
 
     @property
     def sqlalchemy_url(self) -> URL:

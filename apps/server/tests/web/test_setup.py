@@ -15,32 +15,18 @@ from support import (
     LogCapture,
     add_user,
     authorize_params,
-    create_database,
-    drop_database,
     make_settings,
     pkce_pair,
     random_client_address,
     with_database,
 )
 from teimerr.db.database import Database
-from teimerr.db.migrate import upgrade
 from teimerr.db.models import LoginProvider, SetupPurpose, User, UserRole
 from teimerr.services import setup
 from teimerr.services.keys import InstanceKeys
 from teimerr.web.app import create_app
 
 pytestmark = pytest.mark.db
-
-
-@pytest.fixture
-def fresh_url(database_url: str) -> Generator[str]:
-    """A new instance: migrated, without users or login providers."""
-    url = create_database(database_url)
-    try:
-        upgrade(make_settings(url).sqlalchemy_url)
-        yield url
-    finally:
-        drop_database(database_url, url)
 
 
 @pytest.fixture
@@ -237,14 +223,28 @@ def test_an_admin_link_changes_the_provider_but_no_accounts(
     assert _users(fresh_url) == [("admin@example.com", "admin")]
 
 
-def test_setup_forms_refuse_other_sites(fresh_browser: TestClient, fresh_url: str) -> None:
+@pytest.mark.parametrize("origin", ["https://evil.example", "null"])
+def test_setup_forms_refuse_other_sites(
+    fresh_browser: TestClient, fresh_url: str, origin: str
+) -> None:
     response = fresh_browser.post(
-        "/setup",
-        data={"code": _issue(fresh_url, "start")},
-        headers={"Origin": "https://evil.example"},
+        "/setup", data={"code": _issue(fresh_url, "start")}, headers={"Origin": origin}
     )
 
     assert response.status_code == 403
+
+
+def test_setup_forms_accept_posts_from_their_own_pages(
+    fresh_browser: TestClient, fresh_url: str
+) -> None:
+    page = fresh_browser.get("/setup")
+    response = fresh_browser.post(
+        "/setup", data={"code": _issue(fresh_url, "start")}, headers={"Origin": TEST_BASE_URL}
+    )
+
+    # Under no-referrer, browsers would post with `Origin: null` and be refused.
+    assert page.headers["referrer-policy"] == "same-origin"
+    assert response.status_code == 303
 
 
 def test_the_login_page_says_when_setup_is_unfinished(fresh_browser: TestClient) -> None:

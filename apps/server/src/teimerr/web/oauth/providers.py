@@ -2,9 +2,11 @@
 
 authlib does the OpenID Connect work: discovery, `state`, `nonce`, PKCE, the
 code exchange and the ID token checks (signature against the provider's keys,
-issuer, audience, expiry, nonce). Every provider kind goes through it. The
-client is built from the provider's settings on each sign-in instead of being
-registered at startup, because an admin can change them while the server runs.
+issuer, audience, expiry, nonce). Every provider kind goes through it. Clients
+are built from the provider's settings, not registered at startup, because an
+admin can change them while the server runs. Each process keeps a client per
+settings for an hour, so the provider's discovery document and keys are fetched
+once rather than on every sign-in; changed settings get a new client.
 
 authlib keeps the flow's state in `request.session`, which is the signed flow
 cookie (`teimerr.web.flow`).
@@ -17,6 +19,7 @@ cookie (`teimerr.web.flow`).
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
 # pyright: reportUnknownArgumentType=false
 
+import time
 from typing import Any, cast
 
 import httpx2
@@ -38,6 +41,10 @@ from teimerr.services.login_providers import GOOGLE_ISSUER, ProviderConfig
 _GOOGLE_ISSUERS = [GOOGLE_ISSUER, "accounts.google.com"]
 _SCOPE = "openid email profile"
 _TIMEOUT_SECONDS = 10
+# How long a client, and the provider metadata it fetched, is reused.
+_CLIENT_SECONDS = 3600
+# Old clients (replaced settings, failed setup tests) are dropped beyond this.
+_MAX_CLIENTS = 8
 
 log = structlog.stdlib.get_logger(__name__)
 
@@ -51,6 +58,7 @@ class LoginProviders:
         """`transport` replaces the network for calls to providers; tests pass a fake provider."""
         self._base_url = base_url
         self._transport = transport
+        self._clients: dict[ProviderConfig, tuple[float, StarletteOAuth2App]] = {}
 
     def redirect_uri(self, kind: LoginKind) -> str:
         """Where the provider sends the person back; the admin registers it with the provider."""
@@ -87,6 +95,18 @@ class LoginProviders:
         return _identity(config, cast(dict[str, Any], claims))
 
     def _client(self, config: ProviderConfig) -> StarletteOAuth2App:
+        now = time.monotonic()
+        cached = self._clients.get(config)
+        if cached is not None and now - cached[0] < _CLIENT_SECONDS:
+            return cached[1]
+        client = self._new_client(config)
+        if len(self._clients) >= _MAX_CLIENTS:
+            oldest = min(self._clients, key=lambda key: self._clients[key][0])
+            del self._clients[oldest]
+        self._clients[config] = (now, client)
+        return client
+
+    def _new_client(self, config: ProviderConfig) -> StarletteOAuth2App:
         client_kwargs: dict[str, Any] = {
             "scope": _SCOPE,
             "code_challenge_method": "S256",

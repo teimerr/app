@@ -173,6 +173,7 @@ class FakeGoogle:
     client_secret: str = "fake-client-secret"  # noqa: S105 - test value
     issuer: str = "https://accounts.google.com"
     reachable: bool = True
+    requests: list[str] = field(default_factory=list[str])
     _key: RSAKey = field(default_factory=lambda: _FAKE_GOOGLE_KEY)
     _codes: dict[str, _PendingCode] = field(default_factory=dict[str, _PendingCode])
 
@@ -219,6 +220,7 @@ class FakeGoogle:
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         if not self.reachable:
             raise httpx2.ConnectError("unreachable", request=request)
+        self.requests.append(request.url.path)
         match request.url.path:
             case "/.well-known/openid-configuration":
                 return httpx2.Response(
