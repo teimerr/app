@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { createApiClient } from '@teimerr/api-client';
 
 import { unwrap } from './api';
@@ -47,8 +48,14 @@ export function carryCode(code: string): void {
   carried = code;
 }
 
-export function takeCarriedCode(): string | null {
-  const code = carried;
-  carried = null;
+/**
+ * The carried code, read while rendering and forgotten once on screen: a
+ * render React throws away must not use it up (see `useFlash`).
+ */
+export function useCarriedCode(): string | null {
+  const [code] = useState(() => carried);
+  useEffect(() => {
+    if (code !== null && carried === code) carried = null;
+  }, [code]);
   return code;
 }

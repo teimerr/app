@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/lib/auth';
 import { messageFor } from '@/lib/errors';
-import { takeFlash } from '@/lib/flash';
+import { useFlash } from '@/lib/flash';
 import { serverName } from '@/lib/format';
 import {
   checkServer,
@@ -27,7 +27,7 @@ import { STORAGE_KEYS, storage } from '@/lib/storage';
 
 export default function SignIn() {
   const { state } = useAuth();
-  const [notice] = useState(() => takeFlash('sign-in'));
+  const notice = useFlash('sign-in');
   if (state.status === 'signed-in') return <Redirect href="/tasks" />;
   const message = notice ?? (state.status === 'signed-out' ? (state.notice ?? null) : null);
   return Platform.OS === 'web' ? <WebSignIn message={message} /> : <PhoneSignIn message={message} />;

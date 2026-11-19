@@ -11,14 +11,14 @@ import { Label } from '@/components/ui/label';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/lib/auth';
 import { messageFor } from '@/lib/errors';
-import { takeFlash } from '@/lib/flash';
+import { useFlash } from '@/lib/flash';
 import { webServer } from '@/lib/server-info';
 import {
   carryCode,
   loadSetupProgress,
   saveSetupProgress,
   setupApi,
-  takeCarriedCode,
+  useCarriedCode,
   type SetupProgress,
 } from '@/lib/setup';
 import { shareLink } from '@/lib/share';
@@ -60,12 +60,16 @@ function WebSetup() {
     carryCode(params.code);
     router.replace('/setup');
   }, [params.code]);
-  const [code, setCode] = useState(() => params.code ?? takeCarriedCode() ?? '');
+  const carried = useCarriedCode();
+  const [code, setCode] = useState(() => params.code ?? carried ?? '');
   // Otherwise carry on where a failed test sign-in left off.
   const [progress, setProgress] = useState<SetupProgress | null>(() =>
     params.code === undefined ? loadSetupProgress() : null,
   );
-  const [error, setError] = useState<string | null>(() => takeFlash('setup'));
+  const flash = useFlash('setup');
+  // undefined until the person acts: until then, the message /auth left shows.
+  const [error, setError] = useState<string | null>();
+  const shownError = error === undefined ? flash : error;
 
   const remember = (next: SetupProgress | null) => {
     saveSetupProgress(next);
@@ -74,7 +78,7 @@ function WebSetup() {
 
   return (
     <Screen title="Set up this server">
-      {error !== null ? <Notice tone="error">{error}</Notice> : null}
+      {shownError !== null ? <Notice tone="error">{shownError}</Notice> : null}
       {progress === null ? (
         <CodeStep
           code={code}

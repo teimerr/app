@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/lib/auth';
 import { messageFor } from '@/lib/errors';
-import { takeFlash } from '@/lib/flash';
+import { useFlash } from '@/lib/flash';
 import { serverName } from '@/lib/format';
 import { useServerCheck, webServer } from '@/lib/server-info';
 
@@ -28,7 +28,10 @@ export default function Invite() {
   const { state, signIn } = useAuth();
   const check = useServerCheck(server);
   const [busy, setBusy] = useState<LoginMethod | null>(null);
-  const [error, setError] = useState<string | null>(() => takeFlash('invite'));
+  const flash = useFlash('invite');
+  // undefined until the person acts: until then, the message /auth left shows.
+  const [error, setError] = useState<string | null>();
+  const shownError = error === undefined ? flash : error;
 
   if (server === null || code === '') {
     return (
@@ -64,7 +67,7 @@ export default function Invite() {
           switches this device to it.
         </Notice>
       ) : null}
-      {error !== null ? <Notice tone="error">{error}</Notice> : null}
+      {shownError !== null ? <Notice tone="error">{shownError}</Notice> : null}
       {check.data === undefined ? (
         <Spinner />
       ) : check.data.ok ? (
