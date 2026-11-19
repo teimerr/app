@@ -13,11 +13,16 @@ from psycopg import sql
 from sqlalchemy import Connection, delete, func, select
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool
 
 from support import create_database, drop_database, make_settings
-from teimerr.db.database import APP_ROLE, QUEUE_ROLE, SYSTEM_ROLE, Database, create_db_engine
+from teimerr.db.database import (
+    APP_ROLE,
+    QUEUE_ROLE,
+    SYSTEM_ROLE,
+    Database,
+    create_db_engine,
+    owner_engine,
+)
 from teimerr.db.migrate import alembic_config, downgrade, upgrade
 from teimerr.db.models import Base, Task, User
 
@@ -65,7 +70,7 @@ def test_downgrading_everything_leaves_an_empty_schema(empty_database: str) -> N
 
 @pytest.mark.anyio
 async def test_the_models_match_the_migrations(migrated_database_url: str) -> None:
-    engine = create_async_engine(_url(migrated_database_url), poolclass=NullPool)
+    engine = owner_engine(_url(migrated_database_url))
 
     def differences(connection: Connection) -> list[object]:
         context = MigrationContext.configure(connection, opts={"compare_type": True})
