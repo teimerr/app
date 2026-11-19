@@ -6,7 +6,7 @@ Four roles touch the database (decisions 0017 and 0023):
 - `teimerr_app` does the work of one user. Row-level security limits it to rows
   whose `user_id` matches the transaction's `app.user_id`.
 - `teimerr_system` does cross-user work: fan-out jobs, login lookup, invite
-  redemption. Its policies match every row.
+  redemption, push token registration. Its policies match every row.
 - `teimerr_queue` is Procrastinate's bookkeeping in the `procrastinate` schema:
   fetching jobs, worker heartbeats. It has no privileges on Teimerr's tables.
 

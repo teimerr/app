@@ -285,6 +285,84 @@ class FakeGoogle:
 _FAKE_GOOGLE_KEY = RSAKey.generate_key(2048, parameters={"kid": "fake"})
 
 
+@dataclass
+class FakeExpo:
+    """Expo's push API. Tokens in `devices` reach a phone; others are DeviceNotRegistered.
+
+    `ticket_errors` and `receipt_errors` fail a token's ticket or its receipt
+    with an error code. `outages` are status codes answered, in turn, before
+    the next request goes through; `reachable` False fails every connection,
+    and `lose_answers` handles each request but times out before answering.
+    Its error messages quote the token, as Expo's do.
+    """
+
+    devices: set[str] = field(default_factory=set[str])
+    ticket_errors: dict[str, str] = field(default_factory=dict[str, str])
+    receipt_errors: dict[str, str] = field(default_factory=dict[str, str])
+    outages: list[int] = field(default_factory=list[int])
+    reachable: bool = True
+    lose_answers: bool = False
+    sent: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    receipt_requests: list[list[str]] = field(default_factory=list[list[str]])
+    _receipts: dict[str, str] = field(default_factory=dict[str, str])
+
+    def transport(self) -> httpx2.MockTransport:
+        return httpx2.MockTransport(self._handle)
+
+    def _handle(self, request: httpx2.Request) -> httpx2.Response:
+        if not self.reachable:
+            raise httpx2.ConnectError("unreachable", request=request)
+        if self.outages:
+            return httpx2.Response(
+                self.outages.pop(0), json={"errors": [{"code": "BUSY", "message": "Try later"}]}
+            )
+        match (request.url.host, request.url.path):
+            case ("exp.host", "/--/api/v2/push/send"):
+                response = self._send(json.loads(request.content))
+            case ("exp.host", "/--/api/v2/push/getReceipts"):
+                response = self._get_receipts(json.loads(request.content)["ids"])
+            case _:
+                response = httpx2.Response(404)
+        if self.lose_answers:
+            raise httpx2.ReadTimeout("no answer", request=request)
+        return response
+
+    def _send(self, messages: list[dict[str, Any]]) -> httpx2.Response:
+        tickets: list[dict[str, Any]] = []
+        for message in messages:
+            self.sent.append(message)
+            token = message["to"]
+            error = self.ticket_errors.get(token)
+            if error is None and token not in self.devices:
+                error = "DeviceNotRegistered"
+            if error is not None:
+                tickets.append(self._error(token, error))
+                continue
+            receipt_id = str(uuid.uuid4())
+            self._receipts[receipt_id] = token
+            tickets.append({"status": "ok", "id": receipt_id})
+        return httpx2.Response(200, json={"data": tickets})
+
+    def _get_receipts(self, ids: list[str]) -> httpx2.Response:
+        self.receipt_requests.append(ids)
+        answers: dict[str, Any] = {}
+        for receipt_id in ids:
+            token = self._receipts.get(receipt_id)
+            if token is None:
+                continue
+            error = self.receipt_errors.get(token)
+            answers[receipt_id] = {"status": "ok"} if error is None else self._error(token, error)
+        return httpx2.Response(200, json={"data": answers})
+
+    @staticmethod
+    def _error(token: str, error: str) -> dict[str, Any]:
+        return {
+            "status": "error",
+            "message": f'"{token}" is not a registered push notification recipient',
+            "details": {"error": error, "expoPushToken": token},
+        }
+
+
 def with_database[T](url: str, work: Callable[[Database], Awaitable[T]]) -> T:
     """Run async database work from a sync test, on a connection pool of its own."""
 
@@ -440,9 +518,13 @@ def refresh(
 
 
 @asynccontextmanager
-async def running_worker(settings: Settings, database: Database) -> AsyncGenerator[None]:
+async def running_worker(
+    settings: Settings, database: Database, http_transport: httpx2.AsyncBaseTransport | None = None
+) -> AsyncGenerator[None]:
     """A worker in the background of this test, stopped when the block ends."""
-    worker = asyncio.create_task(jobs.run_worker(settings, database, signals=False))
+    worker = asyncio.create_task(
+        jobs.run_worker(settings, database, signals=False, http_transport=http_transport)
+    )
     try:
         yield
     finally:
@@ -463,6 +545,15 @@ async def eventually(check: Callable[[], bool], within: float = 10) -> None:
         await asyncio.sleep(0.05)
 
 
+async def run_until_idle(
+    settings: Settings, database: Database, http_transport: httpx2.AsyncBaseTransport | None = None
+) -> None:
+    """Run the jobs that are due, then return."""
+    await jobs.run_worker(
+        settings, database, until_idle=True, signals=False, http_transport=http_transport
+    )
+
+
 @dataclass(frozen=True)
 class QueuedJob:
     id: int
@@ -471,19 +562,30 @@ class QueuedJob:
     args: dict[str, Any]
     lock: str | None
     queueing_lock: str | None
+    attempts: int
+    due_in: float
+    """Seconds until the job may run; negative once it may."""
 
 
-def queued_jobs(url: str, task_name: str | None = None) -> list[QueuedJob]:
-    """The jobs in the queue, oldest first, read as the database owner."""
+def queued_jobs(url: str, task_name: str | None = None, *, system: bool = False) -> list[QueuedJob]:
+    """The jobs in the queue, oldest first, read as the database owner.
+
+    Without a task name, the worker's system jobs are left out unless `system`:
+    a worker queues them as a minute turns, so a test would otherwise see
+    them only when a minute turned while it ran.
+    """
+    left_out = [] if system or task_name is not None else [j.name for j in jobs.system_jobs()]
     with psycopg.connect(url) as conn:
         rows = conn.execute(
             """
-            SELECT id, task_name, status::text, args, lock, queueing_lock
+            SELECT id, task_name, status::text, args, lock, queueing_lock, attempts,
+                   extract(epoch FROM coalesce(scheduled_at, now()) - now())::float
             FROM procrastinate.procrastinate_jobs
-            WHERE %(task_name)s::text IS NULL OR task_name = %(task_name)s
+            WHERE (%(task_name)s::text IS NULL OR task_name = %(task_name)s)
+              AND task_name <> ALL(%(left_out)s::text[])
             ORDER BY id
             """,
-            {"task_name": task_name},
+            {"task_name": task_name, "left_out": left_out},
         ).fetchall()
     return [QueuedJob(*row) for row in rows]
 
@@ -527,6 +629,14 @@ class EventStream:
                 elif line == "" and data:
                     return json.loads("\n".join(data))
             return None
+
+
+def make_due(url: str) -> None:
+    """Let every waiting job run now: those delayed, and those waiting to be retried."""
+    with psycopg.connect(url) as conn:
+        # Procrastinate's triggers name its tables without a schema.
+        conn.execute("SET search_path = procrastinate")
+        conn.execute("UPDATE procrastinate_jobs SET scheduled_at = now() WHERE status = 'todo'")
 
 
 def stall(url: str, job_id: int) -> None:

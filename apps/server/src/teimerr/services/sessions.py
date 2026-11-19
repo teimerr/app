@@ -18,12 +18,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import structlog
-from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teimerr.db.database import rows_affected
 from teimerr.db.models import Client, DeviceSession, RefreshToken
-from teimerr.services import live_updates
+from teimerr.services import live_updates, push
 from teimerr.services.tokens import hash_secret
 
 # A session that isn't refreshed for this long ends.
@@ -54,10 +54,6 @@ class SessionInfo:
     device_name: str | None
     created_at: datetime
     last_used_at: datetime
-
-
-def _active() -> list[ColumnElement[bool]]:
-    return [DeviceSession.revoked_at.is_(None), DeviceSession.expires_at > func.now()]
 
 
 async def create_session(
@@ -100,7 +96,7 @@ async def use_refresh_token(db: AsyncSession, refresh_token: str) -> RefreshGran
                     DeviceSession.user_id == RefreshToken.user_id,
                 ),
             )
-            .where(RefreshToken.token_hash == hash_secret(refresh_token), *_active())
+            .where(RefreshToken.token_hash == hash_secret(refresh_token), DeviceSession.active())
             # Concurrent refreshes of one session take turns. Both rows are locked:
             # after waiting, Postgres re-reads only locked rows, and the token's
             # used_at is what tells the second refresh it lost.
@@ -154,7 +150,7 @@ async def session_of_refresh_token(db: AsyncSession, refresh_token: str) -> Refr
         await db.execute(
             select(RefreshToken.id, DeviceSession.id, DeviceSession.user_id, DeviceSession.client)
             .join(DeviceSession, DeviceSession.id == RefreshToken.session_id)
-            .where(RefreshToken.token_hash == hash_secret(refresh_token), *_active())
+            .where(RefreshToken.token_hash == hash_secret(refresh_token), DeviceSession.active())
         )
     ).one_or_none()
     if row is None:
@@ -166,12 +162,12 @@ async def session_of_refresh_token(db: AsyncSession, refresh_token: str) -> Refr
 async def session_client(db: AsyncSession, session_id: UUID) -> Client | None:
     """The client of an active session. For revocation by access token."""
     return await db.scalar(
-        select(DeviceSession.client).where(DeviceSession.id == session_id, *_active())
+        select(DeviceSession.client).where(DeviceSession.id == session_id, DeviceSession.active())
     )
 
 
 async def revoke_session(db: AsyncSession, session_id: UUID) -> bool:
-    """Revoke a session and close its event streams.
+    """Revoke a session, close its event streams and stop its notifications.
 
     Works as either role; teimerr_app reaches only its own.
     """
@@ -183,6 +179,7 @@ async def revoke_session(db: AsyncSession, session_id: UUID) -> bool:
     )
     if user_id is None:
         return False
+    await push.remove(db, session_id)
     await live_updates.notify_session_ended(db, user_id, session_id)
     log.info("session_revoked", session_id=session_id)
     return True
@@ -200,7 +197,7 @@ async def time_left(db: AsyncSession, session_id: UUID) -> timedelta | None:
     """
     return await db.scalar(
         select(DeviceSession.expires_at - func.now()).where(
-            DeviceSession.id == session_id, *_active()
+            DeviceSession.id == session_id, DeviceSession.active()
         )
     )
 
@@ -221,7 +218,7 @@ async def delete_ended(db: AsyncSession) -> int:
 async def list_sessions(db: AsyncSession) -> list[SessionInfo]:
     """The active sessions the transaction's user can see, newest first."""
     rows = await db.scalars(
-        select(DeviceSession).where(*_active()).order_by(DeviceSession.id.desc())
+        select(DeviceSession).where(DeviceSession.active()).order_by(DeviceSession.id.desc())
     )
     return [
         SessionInfo(

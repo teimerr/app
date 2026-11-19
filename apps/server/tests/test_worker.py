@@ -83,10 +83,12 @@ async def test_a_stalled_retry_run_does_not_stop_the_next_one(
         await stalls.defer(db, user_id)
     async with jobs.queue_open(settings):
         await jobs.queue.configure_task("retry_stalled_jobs").defer_async(timestamp=0)
-    for job in queued_jobs(fresh_url):
+    for job in queued_jobs(fresh_url, system=True):
         stall(fresh_url, job.id)
 
     async with running_worker(settings, fresh_database):
         await eventually(lambda: user_id in _ran)
 
-    assert {job.task_name for job in queued_jobs(fresh_url) if job.status == "doing"} == set()
+    assert {
+        job.task_name for job in queued_jobs(fresh_url, system=True) if job.status == "doing"
+    } == set()

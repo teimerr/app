@@ -88,5 +88,8 @@ testpaths = ["apps/server/tests"]
 pythonpath = ["apps/server/tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra", "--import-mode=importlib"]
 xfail_strict = true
-markers = ["db: needs the Postgres from compose.yaml (or TEST_DATABASE_URL)"]
+markers = [
+    "db: needs the Postgres from compose.yaml (or TEST_DATABASE_URL)",
+    "expo: calls Expo's real push API; runs only with --expo (conftest.py)",
+]
 filterwarnings = ["error"]

@@ -19,6 +19,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     CheckConstraint,
+    ColumnElement,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -26,6 +27,7 @@ from sqlalchemy import (
     MetaData,
     Text,
     UniqueConstraint,
+    and_,
     func,
     null,
     text,
@@ -187,6 +189,11 @@ class DeviceSession(Base):
     revoked_at: Mapped[datetime | None] = _nullable()
     created_at: Mapped[CreatedAt]
 
+    @classmethod
+    def active(cls) -> ColumnElement[bool]:
+        """Neither revoked nor expired, by the database's clock."""
+        return and_(cls.revoked_at.is_(None), cls.expires_at > func.now())
+
 
 class RefreshToken(Base):
     """Every refresh token a session was given, as a hash.
@@ -268,7 +275,9 @@ class PushDevice(Base):
     __tablename__ = "push_devices"
     __table_args__ = (
         _one_of("platform", ("ios", "android")),
+        # One token per signed-in device, and a token on one device only.
         UniqueConstraint("session_id"),
+        UniqueConstraint("expo_token"),
         ForeignKeyConstraint(
             ["session_id", "user_id"],
             ["device_sessions.id", "device_sessions.user_id"],

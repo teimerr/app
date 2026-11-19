@@ -7,8 +7,8 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from teimerr.db.models import Client, UserRole
-from teimerr.services import accounts, sessions
-from teimerr.web.auth import CallerDep
+from teimerr.services import accounts, push, sessions
+from teimerr.web.auth import CallerDep, unauthorized
 from teimerr.web.deps import DatabaseDep
 from teimerr.web.errors import ApiError
 
@@ -74,3 +74,55 @@ async def revoke_session(session_id: UUID, caller: CallerDep, database: Database
         revoked = await sessions.revoke_session(db, session_id)
     if not revoked:
         raise ApiError(404, "No such active session.")
+
+
+class PushToken(BaseModel):
+    token: str = Field(
+        pattern=push.TOKEN_PATTERN,
+        description="The device's Expo push token, from expo-notifications",
+        examples=["ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]"],
+    )
+
+
+class PushTest(BaseModel):
+    devices: int = Field(description="How many of the account's devices the notification goes to")
+
+
+@router.put("/push-token", status_code=204)
+async def register_push_token(body: PushToken, caller: CallerDep, database: DatabaseDep) -> None:
+    """Send notifications to this device. Call it on every start: the token can change.
+
+    A session holds one token, so this replaces any earlier one. A token
+    registered by another session moves here: one device, one account.
+    """
+    async with database.system_session() as db:
+        try:
+            await push.register(
+                db, user_id=caller.user_id, session_id=caller.session_id, token=body.token
+            )
+        except push.RegistrationRefusedError as refused:
+            match refused.refusal:
+                case push.Refusal.WEB_SESSION:
+                    raise ApiError(409, refused.refusal.value) from refused
+                case push.Refusal.SESSION_ENDED:
+                    raise unauthorized(refused.refusal.value) from refused
+
+
+@router.delete("/push-token", status_code=204)
+async def remove_push_token(caller: CallerDep, database: DatabaseDep) -> None:
+    """Stop sending notifications to this device."""
+    async with database.user_session(caller.user_id) as db:
+        await push.remove(db, caller.session_id)
+
+
+@router.post("/test-push", status_code=202)
+async def send_test_push(caller: CallerDep, database: DatabaseDep) -> PushTest:
+    """Send a test notification to every device of this account that has notifications on.
+
+    Taps while one is still waiting to be sent send nothing more.
+    """
+    async with database.user_session(caller.user_id) as db:
+        devices = await push.send_test(db, caller.user_id)
+    if devices == 0:
+        raise ApiError(409, "No device of this account has notifications on.")
+    return PushTest(devices=devices)

@@ -11,6 +11,7 @@ Tracebacks leave out the messages of libraries that quote user data
 import logging
 import sys
 from typing import Literal, TextIO
+from uuid import UUID
 
 import structlog
 from structlog.typing import ExcInfo, Processor
@@ -43,7 +44,7 @@ def configure_logging(
         # include local variables, which can hold tokens and user content.
         [
             structlog.processors.ExceptionRenderer(format_exception_redacted),
-            structlog.processors.JSONRenderer(),
+            structlog.processors.JSONRenderer(default=_json_value),
         ]
         if log_format == "json"
         else [structlog.dev.ConsoleRenderer(exception_formatter=_console_exception)]
@@ -69,6 +70,18 @@ def configure_logging(
         logging.getLogger(name).setLevel(
             max(logging.WARNING, logging.getLevelNamesMapping()[level])
         )
+
+
+def _json_value(value: object) -> object:
+    """IDs as the plain string a search for them finds, not `UUID('…')`.
+
+    Anything else JSON can't hold goes as structlog's own fallback would: its
+    `__structlog__()`, or its repr.
+    """
+    if isinstance(value, UUID):
+        return str(value)
+    to_log = getattr(value, "__structlog__", None)
+    return to_log() if callable(to_log) else repr(value)
 
 
 def _console_exception(sio: TextIO, exc_info: ExcInfo) -> None:
