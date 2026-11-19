@@ -1,19 +1,29 @@
-"""What admins do from the app: invite people, and open /setup to change login providers."""
+"""What admins do from the app: invite people.
+
+Changing the login providers from the app arrives with the web app's setup
+screen (Phase 0.7).
+"""
 
 from datetime import datetime
+from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from teimerr.services import invites, setup
+from teimerr.services import invites
 from teimerr.services.invites import InviteInfo
 from teimerr.web.auth import AdminDep
 from teimerr.web.deps import DatabaseDep, SettingsDep
 from teimerr.web.errors import ApiError
-from teimerr.web.routes.invite import invite_url
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+def invite_url(base_url: str, code: str) -> str:
+    """The web app's invite screen (Phase 0.7). The code is in the query string,
+    which the access log leaves out."""
+    return f"{base_url}/invite?{urlencode({'code': code})}"
 
 
 class InviteRequest(BaseModel):
@@ -36,11 +46,6 @@ class Invite(BaseModel):
 
 class NewInvite(Invite):
     url: str = Field(description="The one-time link to send. It is shown only now.")
-
-
-class SetupLink(BaseModel):
-    url: str = Field(description="Opens /setup without a setup code; one use")
-    expires_at: datetime
 
 
 def _invite(info: InviteInfo) -> Invite:
@@ -77,15 +82,3 @@ async def revoke_invite(invite_id: UUID, admin: AdminDep, database: DatabaseDep)
         revoked = await invites.revoke_invite(db, invite_id)
     if not revoked:
         raise ApiError(404, "No such invite.")
-
-
-@router.post("/setup-link", status_code=201)
-async def create_setup_link(
-    admin: AdminDep, database: DatabaseDep, settings: SettingsDep
-) -> SetupLink:
-    """A link to /setup for changing the login providers, valid for 10 minutes."""
-    async with database.system_session() as db:
-        issued = await setup.issue(db, "admin", created_by=admin.user_id)
-    return SetupLink(
-        url=f"{settings.base_url}/setup?code={issued.code}", expires_at=issued.expires_at
-    )

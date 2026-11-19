@@ -12,6 +12,7 @@
     "test": "pnpm -r test",
     "e2e": "pnpm --filter @teimerr/app e2e",
     "e2e:coverage": "pnpm --filter @teimerr/app e2e:coverage",
+    "theme:sync": "node -e \"require('node:fs').copyFileSync('packages/core/src/theme.json', 'apps/server/src/teimerr/web/theme.json')\"",
     "api:generate": "uv run python -m teimerr.web.openapi --output packages/api-client/openapi.json && pnpm --filter @teimerr/api-client generate"
   },
   "devDependencies": {

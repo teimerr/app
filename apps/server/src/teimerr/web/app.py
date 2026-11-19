@@ -19,8 +19,7 @@ from teimerr.web.flow import FlowCookieMiddleware
 from teimerr.web.oauth.providers import LoginProviders
 from teimerr.web.oauth.server import TeimerrAuthorizationServer
 from teimerr.web.request_context import RequestContextMiddleware
-from teimerr.web.routes import health, invite, oauth, server_info, v1
-from teimerr.web.routes import setup as setup_routes
+from teimerr.web.routes import health, oauth, server_info, v1
 
 _STARTUP_DATABASE_TIMEOUT_SECONDS = 5
 
@@ -83,8 +82,6 @@ def create_app(
     app.include_router(server_info.router)
     app.include_router(v1.router)
     app.include_router(oauth.router)
-    app.include_router(setup_routes.router)
-    app.include_router(invite.router)
     return app
 
 
@@ -111,6 +108,7 @@ async def _log_first_start_code(database: Database, settings: Settings) -> None:
         log.warning(
             "setup_code",
             hint="This server has no users yet. Open the URL and enter the code to set it up.",
+            # The setup screen is part of the web app (Phase 0.7).
             url=f"{settings.base_url}/setup",
             code=issued.code,
             expires_at=issued.expires_at.isoformat(),

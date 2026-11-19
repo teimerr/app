@@ -39,7 +39,7 @@ Teimerr needs Postgres 18 or newer with the pgvector extension, for example the 
 
 ## First start and login providers
 
-A new server has no login provider, so nobody can sign in yet. While it has no users, `teimerr web` writes a setup code and the address of the setup page to its log at every start (event `setup_code`; codes last 24 hours). Open `BASE_URL/setup`, enter the code, and add a login provider:
+A new server has no login provider, so nobody can sign in yet. While it has no users, `teimerr web` writes a setup code and the address of the setup screen to its log at every start (event `setup_code`; codes last 24 hours). Open `BASE_URL/setup`, enter the code, and add a login provider. (The setup screen is part of the web app, which arrives in Phase 0.7.)
 
 1. In a Google Cloud project of your own, create an OAuth client of type **Web application**.
 2. Add the redirect URI the setup page shows, `BASE_URL/oauth/callback/google`.

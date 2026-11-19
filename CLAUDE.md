@@ -25,9 +25,10 @@ uv run ruff format . && uv run ruff check . && uv run pyright && uv run pytest
 pnpm lint && pnpm typecheck && pnpm test
 pnpm e2e:coverage && pnpm e2e      # Playwright against the exported web build
 pnpm api:generate                  # after any API change; commit the result
+pnpm theme:sync                    # after changing packages/core/src/theme.json
 ```
 
-Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr` and `export SECRET_KEY=$(openssl rand -base64 32)`, then `uv run teimerr migrate` and `LOG_FORMAT=console uv run teimerr web`. The log prints a setup code for `http://localhost:8000/setup`. [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run.
+Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr` and `export SECRET_KEY=$(openssl rand -base64 32)`, then `uv run teimerr migrate` and `LOG_FORMAT=console uv run teimerr web`. The log prints a setup code for the web app's setup screen (`/setup`, Phase 0.7). [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run.
 
 ## Layout
 
@@ -56,9 +57,11 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 - Rows come back whole from a write: models keep `Base`'s `eager_defaults`, and nullable columns are declared with `_nullable()`. Sessions close with their block, so a value left to load later can't be read. ORM attributes take Python values, never SQL expressions (`expires_at=datetime.now(UTC) + …`, not `func.now() + …`); use `update().values()` for SQL-side values. [test_models; the session refuses to flush a SQL expression]
 - Migrations are hand-written SQL in `apps/server/src/teimerr/db/migrations/versions/`; start one with `uv run alembic -c apps/server/alembic.ini revision --rev-id 0002 -m "…"`. A table's row-level security and grants go into the migration that creates it. Change `teimerr.db.models` with it. [test_migrations: models match, every revision downgrades]
 - Routers stay thin. Logic lives in services that the API and the jobs both call.
-- App-facing endpoints live under `/api/v1`. Outside it are only `GET /api/server-info`, which tells an app what a server supports, the health checks `/healthz` and `/readyz`, which deployments depend on, and, left out of the OpenAPI spec, the OAuth endpoints under `/oauth/` and the server-rendered `/setup` and `/invite` pages (decision 0019). The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [test_api_contract, including the list of routes outside the spec; CI: oasdiff breaking-change check, generated client up to date]
-- Every error response of the API is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.web.errors.ApiError`, never `HTTPException`. The OAuth endpoints answer with OAuth errors (RFC 6749 §5.2), and the pages with HTML. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]
+- App-facing endpoints live under `/api/v1`. Outside it are only `GET /api/server-info`, which tells an app what a server supports, the health checks `/healthz` and `/readyz`, which deployments depend on, and, left out of the OpenAPI spec, the OAuth endpoints under `/oauth/` (decision 0019). The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [test_api_contract, including the list of routes outside the spec; CI: oasdiff breaking-change check, generated client up to date]
+- Every error response of the API is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.web.errors.ApiError`, never `HTTPException`. The OAuth endpoints answer with OAuth errors (RFC 6749 §5.2), redirected to the app where they can be. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]
 - An API route that needs the caller takes `CallerDep` (or `AdminDep`) from `teimerr.web.auth`: a valid access token whose device session is still active. Login, setup and invite routes take `rate_limited(limit, answer=…)`, counted per client address in Postgres; `answer` makes the 429 an OAuth error or an HTML page to match the route.
+- Screens belong to the app, never the server. The server renders one page, the sign-in error page, for errors it can't send back to the app (decision 0022). [test_api_contract: the routes outside the spec]
+- Font and colors come from `packages/core/src/theme.json`, for the app and for the server's error page alike. App code takes them from `@teimerr/core`'s theme and sets none of its own [ESLint]; the web app renders them [e2e: theme.spec.ts]; the server ships an equal copy and its templates set no color or font [test_theme]. After changing the theme, run `pnpm theme:sync`.
 - The app talks to whichever server the user chose. No hard-coded Teimerr hostnames [ESLint]; features come from `GET /api/server-info`.
 - Code that ships to phones (`apps/app/src`, `packages/*/src`) can't assume web or Node globals behave the same on React Native. [ESLint: no global `URL`]
 

@@ -1,12 +1,17 @@
 """The OAuth endpoints Teimerr's apps sign in through (decision 0019).
 
-1. The app opens `/oauth/authorize` in the browser, with PKCE. The server
-   checks the request and shows the login page.
-2. `/oauth/login/{kind}` sends the person to the login provider, and
-   `/oauth/callback/{kind}` receives them back. The server signs them in or up
-   and redirects to the app with a one-time code.
+1. The app opens `/oauth/authorize` in the browser, with PKCE and the login
+   method the person chose in the app (`login_method`, one that server-info
+   lists). The server checks the request and redirects to that provider.
+2. The provider sends the person back to `/oauth/callback/{kind}`. The server
+   signs them in, or up if the sign-up mode or an invite allows it, and
+   redirects to the app with a one-time code or an OAuth error.
 3. The app swaps the code at `/oauth/token`, refreshes there, and signs out at
    `/oauth/revoke`.
+
+The person sees no server page on the way, only redirects. The one exception
+is an error page, for a request the server can't send back to the app
+(decision 0022).
 
 These sit outside /api/v1 and the OpenAPI spec: RFC 6749 and 7009 fix their
 shape, and their errors are OAuth errors, not problem objects. The web app
@@ -35,15 +40,16 @@ from teimerr.web.deps import (
     OAuthServerDep,
     SettingsDep,
 )
-from teimerr.web.flow import AUTHORIZE, PURPOSE
+from teimerr.web.flow import AUTHORIZE
 from teimerr.web.oauth.clients import WEB_CLIENT_ID
 from teimerr.web.oauth.providers import ProviderError
 from teimerr.web.oauth.server import HttpCall, Invalid, OAuthResponse, Redirect
-from teimerr.web.routes import setup
 
 REFRESH_COOKIE = "teimerr_refresh"
 REFRESH_COOKIE_PATH = "/oauth/token"
 LOGIN_KINDS: frozenset[LoginKind] = frozenset({"google", "oidc"})
+# The authorization request parameter that names the provider (a Teimerr extension).
+LOGIN_METHOD = "login_method"
 
 router = APIRouter(include_in_schema=False)
 log = structlog.stdlib.get_logger(__name__)
@@ -71,6 +77,7 @@ def _stored_authorization(base_url: str, query: list[list[str]]) -> HttpCall:
 
 
 async def provider_config(database: DatabaseDep, keys: KeysDep, kind: str) -> ProviderConfig | None:
+    """The instance's provider of this kind, if it has one that works."""
     if kind not in LOGIN_KINDS:
         return None
     async with database.system_session() as db:
@@ -81,50 +88,38 @@ async def provider_config(database: DatabaseDep, keys: KeysDep, kind: str) -> Pr
             return None
 
 
+def _back_to_app(location: str) -> Response:
+    return RedirectResponse(location, status_code=302)
+
+
 @router.get("/oauth/authorize", dependencies=[rate_limited(rate_limits.LOGIN, answer="page")])
 async def authorize(
-    request: Request, database: DatabaseDep, settings: SettingsDep, server: OAuthServerDep
+    request: Request,
+    database: DatabaseDep,
+    settings: SettingsDep,
+    keys: KeysDep,
+    server: OAuthServerDep,
+    providers: LoginProvidersDep,
 ) -> Response:
     call = http_call(request, settings.base_url)
     match await server.check_authorization(database, call):
         case Redirect(location):
-            return RedirectResponse(location, status_code=302)
+            return _back_to_app(location)
         case Invalid(description):
-            return pages.message("This sign-in link doesn't work", description, status=400)
+            return pages.error_page("This sign-in link doesn't work", description, status=400)
         case _:
             pass
+    config = await provider_config(database, keys, request.query_params.get(LOGIN_METHOD, ""))
+    if config is None:
+        description = "Name a login_method that this server's server-info lists."
+        return _back_to_app(await server.refuse(database, call, "invalid_request", description))
     request.session.clear()
     request.session[AUTHORIZE] = [[name, value] for name, value in call.query]
-    async with database.system_session() as db:
-        kinds = await login_providers.configured_kinds(db)
-    return pages.page(
-        "login.html",
-        server=settings.base_url,
-        kinds=kinds,
-        invite_only=settings.signup_mode == "invite",
-    )
-
-
-@router.get("/oauth/login/{kind}", dependencies=[rate_limited(rate_limits.LOGIN, answer="page")])
-async def login(
-    kind: str,
-    request: Request,
-    database: DatabaseDep,
-    keys: KeysDep,
-    providers: LoginProvidersDep,
-) -> Response:
-    if AUTHORIZE not in request.session:
-        return pages.start_again()
-    config = await provider_config(database, keys, kind)
-    if config is None:
-        return pages.message(
-            "Not available", "This server doesn't offer this way to sign in.", status=404
-        )
-    request.session[PURPOSE] = "login"
     try:
         return await providers.start(request, config)
     except ProviderError as error:
-        return pages.message("Can't sign in right now", str(error), status=502)
+        location = await server.refuse(database, call, "temporarily_unavailable", str(error))
+        return _back_to_app(location)
 
 
 @router.get("/oauth/callback/{kind}", dependencies=[rate_limited(rate_limits.LOGIN, answer="page")])
@@ -137,14 +132,13 @@ async def callback(
     server: OAuthServerDep,
     providers: LoginProvidersDep,
 ) -> Response:
-    purpose = request.session.get(PURPOSE)
-    if purpose == "setup":
-        return await setup.finish(request, kind, database, settings, keys, providers)
     query = request.session.get(AUTHORIZE)
-    config = await provider_config(database, keys, kind)
-    if purpose != "login" or query is None or config is None:
+    if not isinstance(query, list):
         return pages.start_again()
-    call = _stored_authorization(settings.base_url, query)
+    call = _stored_authorization(settings.base_url, query)  # pyright: ignore[reportUnknownArgumentType]
+    config = await provider_config(database, keys, kind)
+    if dict(call.query).get(LOGIN_METHOD) != kind or config is None:
+        return pages.start_again()
     try:
         identity = await providers.finish(request, config)
         async with database.system_session() as db:
@@ -155,14 +149,14 @@ async def callback(
                 invite_code=dict(call.query).get("invite"),
             )
     except ProviderError as error:
-        location = await server.deny(database, call, str(error))
+        location = await server.refuse(database, call, "access_denied", str(error))
     except SignInRefusedError as refused:
         log.info("sign_in_refused", reason=refused.refusal.name)
-        location = await server.deny(database, call, refused.refusal.value)
+        location = await server.refuse(database, call, "access_denied", refused.refusal.value)
     else:
         location = await server.authorize(database, call, user_id)
     request.session.clear()
-    return RedirectResponse(location, status_code=302)
+    return _back_to_app(location)
 
 
 @router.post("/oauth/token", dependencies=[rate_limited(rate_limits.TOKEN, answer="oauth")])

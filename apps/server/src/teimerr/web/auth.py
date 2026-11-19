@@ -88,7 +88,8 @@ def rate_limited(limit: Limit, *, answer: Answer) -> Any:
     """A route dependency that answers 429 once an address goes over `limit`.
 
     `answer` is how the route reports errors: a problem (API), an OAuth error
-    (/oauth/token, /oauth/revoke) or an HTML page (login, setup, invite).
+    (/oauth/token, /oauth/revoke) or the error page (/oauth/authorize and the
+    provider callback, where the browser is).
     """
 
     async def check(request: Request, database: DatabaseDep, keys: KeysDep) -> None:
@@ -118,7 +119,5 @@ def install_rate_limit_handler(app: FastAPI) -> None:
                 headers={**headers, "Cache-Control": "no-store"},
             )
         if error.answer == "page":
-            response = pages.message("Slow down", _SLOW_DOWN, status=429)
-            response.headers.update(headers)
-            return response
+            return pages.error_page("Slow down", _SLOW_DOWN, status=429, headers=headers)
         return problem_response(429, _SLOW_DOWN, headers=headers)

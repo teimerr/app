@@ -59,26 +59,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/setup-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create Setup Link
-         * @description A link to /setup for changing the login providers, valid for 10 minutes.
-         */
-        post: operations["create_setup_link_api_v1_admin_setup_link_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -382,19 +362,6 @@ export interface components {
              */
             version: string;
         };
-        /** SetupLink */
-        SetupLink: {
-            /**
-             * Expires At
-             * Format: date-time
-             */
-            expires_at: string;
-            /**
-             * Url
-             * @description Opens /setup without a setup code; one use
-             */
-            url: string;
-        };
         /** @enum {string} */
         SignupMode: "open" | "invite";
         /** @enum {string} */
@@ -516,35 +483,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Problem Details (RFC 9457) */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    create_setup_link_api_v1_admin_setup_link_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SetupLink"];
-                };
             };
             /** @description Problem Details (RFC 9457) */
             default: {

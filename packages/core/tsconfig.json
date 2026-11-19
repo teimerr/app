@@ -6,6 +6,7 @@
     "module": "preserve",
     "moduleResolution": "bundler",
     "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
     "types": []
   },
   "include": ["src"]

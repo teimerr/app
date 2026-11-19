@@ -2,7 +2,6 @@
 
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 
 import anyio
@@ -10,7 +9,7 @@ import pytest
 from sqlalchemy import func, select, text, update
 
 from support import identity, make_settings
-from teimerr.db.database import Database, create_db_engine
+from teimerr.db.database import Database
 from teimerr.db.models import DeviceSession, Invite, User
 from teimerr.services import rate_limits, sessions, setup
 from teimerr.services.keys import InstanceKeys
@@ -91,15 +90,6 @@ async def test_rate_limits_count_per_address_and_window(database: Database) -> N
     assert elsewhere is None
 
 
-def test_setup_codes_are_readable_and_forgiving() -> None:
-    code = setup.new_code()
-
-    groups = code.split("-")
-    assert [len(group) for group in groups] == [5, 5, 5, 5]
-    assert setup.normalize(f" {code.lower()} ") == code.replace("-", "")
-    assert setup.normalize("oil-u") == "011V"
-
-
 async def test_orm_rows_take_python_values_only(database: Database, alice: uuid.UUID) -> None:
     with pytest.raises(TypeError, match=r"Invite\.expires_at is a SQL expression"):
         async with database.system_session() as db:
@@ -137,15 +127,6 @@ async def test_two_refreshes_with_one_token_cannot_both_win(
         await sessions.rotate_refresh_token(first, grant, f"next-{uuid.uuid4().hex}")
 
     assert await second is None
-
-
-@pytest.fixture
-async def fresh_database(fresh_url: str) -> AsyncGenerator[Database]:
-    database = Database(create_db_engine(make_settings(fresh_url)))
-    try:
-        yield database
-    finally:
-        await database.dispose()
 
 
 async def test_two_setups_at_once_make_one_first_admin(fresh_database: Database) -> None:

@@ -372,6 +372,7 @@ def authorize_params(
         "state": "app-state",
         "code_challenge": challenge,
         "code_challenge_method": "S256",
+        "login_method": "google",
         **extra,
     }
 
@@ -388,12 +389,9 @@ def browser_sign_in(
 ) -> tuple[str, str]:
     """Sign in through the browser. The redirect back to the app, and the PKCE verifier."""
     verifier, challenge = pkce_pair()
-    login_page = browser.get(
-        "/oauth/authorize", params=authorize_params(challenge, client, **extra)
-    )
-    assert login_page.status_code == 200, login_page.text
-    to_google = browser.get("/oauth/login/google")
+    to_google = browser.get("/oauth/authorize", params=authorize_params(challenge, client, **extra))
     assert to_google.status_code == 302, to_google.text
+    assert to_google.headers["location"].startswith("https://accounts.google.com/")
     back = browser.get(
         google.consent(
             to_google.headers["location"], sub=sub, email=email, email_verified=email_verified

@@ -272,8 +272,7 @@ def test_open_sign_up_lets_anyone_in(google: FakeGoogle, migrated_database_url: 
 
 def test_cancelling_at_google_tells_the_app(browser: TestClient, google: FakeGoogle) -> None:
     _, challenge = pkce_pair()
-    browser.get("/oauth/authorize", params=authorize_params(challenge))
-    to_google = browser.get("/oauth/login/google")
+    to_google = browser.get("/oauth/authorize", params=authorize_params(challenge))
 
     back = browser.get(google.deny(to_google.headers["location"]))
 
@@ -286,14 +285,68 @@ def test_a_callback_without_a_sign_in_in_progress_starts_again(browser: TestClie
 
     assert response.status_code == 400
     assert "Start again" in response.text
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+
+def test_a_callback_for_another_provider_starts_again(
+    browser: TestClient, google: FakeGoogle
+) -> None:
+    _, challenge = pkce_pair()
+    to_google = browser.get("/oauth/authorize", params=authorize_params(challenge))
+    callback = google.consent(to_google.headers["location"], sub=_new_sub())
+
+    response = browser.get(callback.replace("/oauth/callback/google", "/oauth/callback/oidc"))
+
+    assert response.status_code == 400
+    assert "Start again" in response.text
+
+
+@pytest.mark.parametrize("login_method", ["", "oidc", "apple", "nonsense"])
+def test_an_unknown_login_method_goes_back_to_the_app(
+    browser: TestClient, login_method: str
+) -> None:
+    _, challenge = pkce_pair()
+
+    response = browser.get(
+        "/oauth/authorize", params=authorize_params(challenge, login_method=login_method)
+    )
+
+    assert response.status_code == 302
+    error = redirect_params(response.headers["location"])
+    assert error["error"] == "invalid_request"
+    assert "login_method" in error["error_description"]
+    assert (error["state"], error["iss"]) == ("app-state", TEST_BASE_URL)
+
+
+def test_an_unreachable_provider_goes_back_to_the_app(
+    browser: TestClient, google: FakeGoogle
+) -> None:
+    google.reachable = False
+    _, challenge = pkce_pair()
+
+    response = browser.get("/oauth/authorize", params=authorize_params(challenge))
+
+    assert response.status_code == 302
+    assert redirect_params(response.headers["location"])["error"] == "temporarily_unavailable"
+
+
+def test_an_instance_without_providers_says_so_to_the_app(fresh_url: str) -> None:
+    app = create_app(make_settings(fresh_url))
+    with TestClient(
+        app, base_url=TEST_BASE_URL, client=random_client_address(), follow_redirects=False
+    ) as browser:
+        _, challenge = pkce_pair()
+        response = browser.get("/oauth/authorize", params=authorize_params(challenge))
+
+    assert redirect_params(response.headers["location"])["error"] == "invalid_request"
 
 
 def test_a_callback_with_a_forged_state_goes_nowhere(
     browser: TestClient, google: FakeGoogle
 ) -> None:
     _, challenge = pkce_pair()
-    browser.get("/oauth/authorize", params=authorize_params(challenge))
-    to_google = browser.get("/oauth/login/google")
+    to_google = browser.get("/oauth/authorize", params=authorize_params(challenge))
     callback = google.consent(to_google.headers["location"], sub=_new_sub())
 
     forged = browser.get(callback.replace("state=", "state=forged"))
@@ -306,6 +359,7 @@ def test_the_flow_cookie_is_signed_secure_and_lax(browser: TestClient) -> None:
 
     response = browser.get("/oauth/authorize", params=authorize_params(challenge))
 
+    assert response.status_code == 302
     cookie = response.headers["set-cookie"]
     assert cookie.startswith("teimerr_flow=")
     assert "secure" in cookie.lower()

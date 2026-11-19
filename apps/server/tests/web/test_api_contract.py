@@ -14,17 +14,13 @@ from teimerr.web.errors import PROBLEM_MEDIA_TYPE
 
 # CLAUDE.md, "Multi-user rules": everything else lives under /api/v1.
 UNVERSIONED_PATHS = {"/healthz", "/readyz", "/api/server-info"}
-# Routes outside the API and its spec: OAuth endpoints, whose shape RFC 6749 and
-# 7009 fix (decision 0019), and the server-rendered login, setup and invite pages.
+# Routes outside the API and its spec: the OAuth endpoints, whose shape RFC 6749
+# and 7009 fix (decision 0019). The server renders no screens (decision 0022).
 OUTSIDE_THE_API = {
     "/oauth/authorize",
-    "/oauth/login/{kind}",
     "/oauth/callback/{kind}",
     "/oauth/token",
     "/oauth/revoke",
-    "/setup",
-    "/setup/provider",
-    "/invite",
 }
 
 
@@ -90,8 +86,8 @@ def test_routes_outside_the_api_are_listed() -> None:
     hidden = _hidden_routes()
 
     assert hidden == OUTSIDE_THE_API, (
-        "Routes left out of the OpenAPI spec are either OAuth endpoints or server-rendered "
-        "pages, listed in OUTSIDE_THE_API with decision 0019. App-facing JSON endpoints "
-        f"belong in /api/v1. Unlisted: {sorted(hidden - OUTSIDE_THE_API)}, "
+        "Only the OAuth endpoints are left out of the OpenAPI spec (decision 0019). Screens "
+        "belong to the app, not the server (decision 0022), and app-facing JSON endpoints "
+        f"to /api/v1. Unlisted: {sorted(hidden - OUTSIDE_THE_API)}, "
         f"stale: {sorted(OUTSIDE_THE_API - hidden)}"
     )

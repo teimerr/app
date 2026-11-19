@@ -74,6 +74,15 @@ def fresh_url(database_url: str) -> Generator[str]:
 
 
 @pytest.fixture
+async def fresh_database(fresh_url: str) -> AsyncGenerator[Database]:
+    db = Database(create_db_engine(make_settings(fresh_url)))
+    try:
+        yield db
+    finally:
+        await db.dispose()
+
+
+@pytest.fixture
 async def database(migrated_database_url: str) -> AsyncGenerator[Database]:
     db = Database(create_db_engine(make_settings(migrated_database_url)))
     try:

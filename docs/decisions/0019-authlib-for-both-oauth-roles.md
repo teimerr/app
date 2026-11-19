@@ -14,7 +14,7 @@ Login has two OAuth roles. Teimerr is the client of a login provider (Google now
 - **Async bridge:** each authlib call runs in a worker thread inside one `teimerr_system` transaction; its hooks run their queries back on the event loop with `anyio.from_thread.run`.
 - **joserfc** signs and checks JWTs directly.
 - Only `teimerr.web.oauth` imports authlib.
-- The OAuth endpoints and the login, setup and invite pages sit outside `/api/v1` and the OpenAPI spec. RFC 6749 and RFC 7009 fix the endpoints' shape, and their errors are OAuth errors, not problem objects.
+- The OAuth endpoints sit outside `/api/v1` and the OpenAPI spec. RFC 6749 and RFC 7009 fix their shape, and their errors are OAuth errors, not problem objects.
 
 ## Consequences
 

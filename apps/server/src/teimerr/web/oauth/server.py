@@ -27,13 +27,12 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Coroutine, Mapping
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, cast, override
+from typing import Any, Literal, cast, override
 from uuid import UUID, uuid7
 
 import anyio.from_thread
 import anyio.to_thread
 from authlib.oauth2.rfc6749 import (
-    AccessDeniedError,
     AuthorizationCodeMixin,
     AuthorizationServer,
     ClientMixin,
@@ -111,6 +110,9 @@ class Invalid:
 
 
 type AuthorizationCheck = Valid | Redirect | Invalid
+
+# RFC 6749 §4.1.2.1: the authorization endpoint's errors that Teimerr sends back.
+type RefusalError = Literal["access_denied", "invalid_request", "temporarily_unavailable"]
 
 
 class _Context:
@@ -413,19 +415,22 @@ class TeimerrAuthorizationServer(AuthorizationServer):
 
         return await self._call(database, call, authorize)
 
-    async def deny(self, database: Database, call: HttpCall, description: str) -> str:
-        """The client's redirect URI with an access_denied error."""
+    async def refuse(
+        self, database: Database, call: HttpCall, error: RefusalError, description: str
+    ) -> str:
+        """The client's redirect URI with an error, for a request that was valid itself."""
 
-        def deny(request: _Request) -> str:
+        def refuse(request: _Request) -> str:
             grant = self.get_consent_grant(request)
-            error = AccessDeniedError(
+            refusal = OAuth2Error(
+                error=error,
                 description=description,
                 redirect_uri=grant.redirect_uri,
                 state=request.params.state,
             )
-            return self._redirect(request, error)
+            return self._redirect(request, refusal)
 
-        return await self._call(database, call, deny)
+        return await self._call(database, call, refuse)
 
     async def token_response(self, database: Database, call: HttpCall) -> OAuthResponse:
         return await self._call(

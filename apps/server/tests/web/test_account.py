@@ -137,7 +137,6 @@ def test_members_cannot_use_the_admin_endpoints(
     for method, path in [
         ("POST", "/api/v1/admin/invites"),
         ("GET", "/api/v1/admin/invites"),
-        ("POST", "/api/v1/admin/setup-link"),
     ]:
         response = client.request(method, path, headers=member.headers, json={})
         assert response.status_code == 403, path
@@ -153,19 +152,16 @@ def test_admins_create_list_and_revoke_invites(
     )
     invite = created.json()
     listed = client.get("/api/v1/admin/invites", headers=admin.headers).json()
-    page = client.get(invite["url"])
     revoked = client.delete(f"/api/v1/admin/invites/{invite['id']}", headers=admin.headers)
-    gone = client.get(invite["url"])
+    listed_after = client.get("/api/v1/admin/invites", headers=admin.headers).json()
 
     assert created.status_code == 201
     assert invite["url"].startswith(f"{TEST_BASE_URL}/invite?code=")
     assert invite["email"] == "ada@example.com"
     assert invite["id"] in [item["id"] for item in listed]
     assert all("url" not in item for item in listed)
-    assert page.status_code == 200
-    assert "teimerr://invite?" in page.text
     assert revoked.status_code == 204
-    assert gone.status_code == 404
+    assert invite["id"] not in [item["id"] for item in listed_after]
 
 
 def test_an_invite_email_must_look_like_one(
@@ -178,28 +174,17 @@ def test_an_invite_email_must_look_like_one(
     assert response.status_code == 422
 
 
-def test_an_admin_link_opens_setup(
-    client: TestClient, migrated_database_url: str, settings: Settings
-) -> None:
-    admin = _signed_in(migrated_database_url, settings, role="admin")
+def test_the_browser_gets_429_as_a_page(client: TestClient) -> None:
+    callback = "/oauth/callback/google"
+    statuses = {client.get(callback).status_code for _ in range(rate_limits.LOGIN.hits)}
 
-    link = client.post("/api/v1/admin/setup-link", headers=admin.headers)
-    opened = client.get(link.json()["url"], follow_redirects=False)
-
-    assert link.status_code == 201
-    assert (opened.status_code, opened.headers["location"]) == (303, "/setup/provider")
-
-
-def test_pages_answer_429_with_a_page(client: TestClient) -> None:
-    limit = rate_limits.SETUP.hits
-    statuses = {client.post("/setup", data={"code": "x"}).status_code for _ in range(limit)}
-
-    limited = client.post("/setup", data={"code": "x"})
+    limited = client.get(callback)
 
     assert statuses == {400}
     assert limited.status_code == 429
     assert limited.headers["content-type"].startswith("text/html")
-    assert 1 <= int(limited.headers["retry-after"]) <= 600
+    assert 1 <= int(limited.headers["retry-after"]) <= 60
+    assert "Slow down" in limited.text
 
 
 def test_oauth_endpoints_answer_429_with_an_oauth_error(client: TestClient) -> None:

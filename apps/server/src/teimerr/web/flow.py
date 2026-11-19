@@ -1,10 +1,9 @@
 """The flow cookie: what a sign-in or setup remembers between its pages.
 
 It holds the app's authorization request while the person is at the login
-provider, authlib's `state`, `nonce` and PKCE verifier, and on /setup the
-setup code's ID and the client being tested (its secret encrypted with the
-instance key). Starlette signs it so it can't be changed, and it lasts 30
-minutes. Only the login and setup pages use it; the API never reads it.
+provider, and authlib's `state`, `nonce` and PKCE verifier. Starlette signs it
+so it can't be changed, and it lasts 30 minutes. Only /oauth/authorize and the
+provider callback use it; the API never reads it.
 
 SameSite=Lax: the provider's redirect back is a top-level GET, which carries
 it, while a form posted from another site doesn't.
@@ -18,16 +17,14 @@ from teimerr.settings import Settings
 
 FLOW_COOKIE = "teimerr_flow"
 FLOW_SECONDS = 30 * 60
-FLOW_PATHS = ("/oauth/authorize", "/oauth/login/", "/oauth/callback/", "/setup")
+FLOW_PATHS = ("/oauth/authorize", "/oauth/callback/")
 
-# What the flow cookie holds.
-AUTHORIZE = "authorize"  # the app's authorization request, as [name, value] pairs
-PURPOSE = "purpose"  # where the provider's callback belongs: "login" or "setup"
-SETUP = "setup"  # the setup code's ID, and the client being tested
+# The app's authorization request, as [name, value] pairs.
+AUTHORIZE = "authorize"
 
 
 class FlowCookieMiddleware:
-    """Starlette's SessionMiddleware, on the flow pages only.
+    """Starlette's SessionMiddleware, on the sign-in paths only.
 
     The key comes from the instance settings, which the app reads when it
     starts, so the inner middleware is built on the first request.
