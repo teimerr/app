@@ -106,6 +106,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/push-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Register Push Token
+         * @description Send notifications to this device. Call it on every start: the token can change.
+         *
+         *     A session holds one token, so this replaces any earlier one. A token
+         *     registered by another session moves here: one device, one account.
+         */
+        put: operations["register_push_token_api_v1_me_push_token_put"];
+        post?: never;
+        /**
+         * Remove Push Token
+         * @description Stop sending notifications to this device.
+         */
+        delete: operations["remove_push_token_api_v1_me_push_token_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/sessions": {
         parameters: {
             query?: never;
@@ -141,6 +168,28 @@ export interface paths {
          * @description Sign a device out. Its tokens stop working at once.
          */
         delete: operations["revoke_session_api_v1_me_sessions__session_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/test-push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Test Push
+         * @description Send a test notification to every device of this account that has notifications on.
+         *
+         *     Taps while one is still waiting to be sent send nothing more.
+         */
+        post: operations["send_test_push_api_v1_me_test_push_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -385,6 +434,23 @@ export interface components {
              * @default about:blank
              */
             type: string;
+        };
+        /** PushTest */
+        PushTest: {
+            /**
+             * Devices
+             * @description How many of the account's devices the notification goes to
+             */
+            devices: number;
+        };
+        /** PushToken */
+        PushToken: {
+            /**
+             * Token
+             * @description The device's Expo push token, from expo-notifications
+             * @example ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
+             */
+            token: string;
         };
         /**
          * Ready
@@ -649,6 +715,64 @@ export interface operations {
             };
         };
     };
+    register_push_token_api_v1_me_push_token_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushToken"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_push_token_api_v1_me_push_token_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_sessions_api_v1_me_sessions_get: {
         parameters: {
             query?: never;
@@ -695,6 +819,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    send_test_push_api_v1_me_test_push_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushTest"];
+                };
             };
             /** @description Problem Details (RFC 9457) */
             default: {

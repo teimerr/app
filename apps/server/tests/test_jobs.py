@@ -7,9 +7,11 @@ of one test never meet another's.
 import asyncio
 from collections import defaultdict
 from collections.abc import AsyncGenerator, Iterable
-from uuid import UUID
+from datetime import timedelta
+from uuid import UUID, uuid4
 
 import pytest
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,15 +19,17 @@ from factories import new_user
 from support import (
     LogCapture,
     eventually,
+    make_due,
     make_settings,
     queued_jobs,
+    run_until_idle,
     running_worker,
     stall,
 )
 from teimerr import jobs
 from teimerr.db.database import Database
 from teimerr.db.models import Task, User
-from teimerr.jobs import PeriodicKind, StalledJobs, UserScope, user_job
+from teimerr.jobs import PeriodicKind, Retry, StalledJobs, UserScope, user_job
 from teimerr.settings import Settings
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
@@ -57,6 +61,32 @@ async def fail(_user: UserScope) -> None:
     raise RuntimeError("the job broke")
 
 
+class Picked(BaseModel):
+    task_ids: list[UUID]
+
+
+_picked: dict[UUID, Picked] = {}
+
+
+@user_job("test.pick", args=Picked)
+async def pick(user: UserScope, picked: Picked) -> None:
+    _picked[user.user_id] = picked
+
+
+class ServiceDownError(Exception):
+    pass
+
+
+# What each user's flaky job raises on its next runs; it works once they're used up.
+_failures: defaultdict[UUID, list[Exception]] = defaultdict(list)
+
+
+@user_job("test.flaky", retry=Retry(on=(ServiceDownError,), retries=1, backoff=60))
+async def flaky(user: UserScope) -> None:
+    if _failures[user.user_id]:
+        raise _failures[user.user_id].pop(0)
+
+
 @pytest.fixture
 def queue_settings(fresh_url: str) -> Settings:
     return make_settings(fresh_url)
@@ -69,6 +99,8 @@ async def users(fresh_database: Database) -> AsyncGenerator[tuple[UUID, UUID]]:
     for user in (alice, bob):
         _task_counts.pop(user, None)
         _runs.pop(user, None)
+        _picked.pop(user, None)
+        _failures.pop(user, None)
 
 
 async def _add_tasks(database: Database, user_id: UUID, count: int) -> None:
@@ -212,6 +244,116 @@ async def test_successful_jobs_are_deleted(
 
     async with running_worker(queue_settings, fresh_database):
         await eventually(lambda: queued_jobs(fresh_url) == [])
+
+
+async def test_a_job_gets_its_arguments_back(
+    fresh_database: Database, fresh_url: str, queue_settings: Settings, users: tuple[UUID, UUID]
+) -> None:
+    alice, _ = users
+    picked = Picked(task_ids=[uuid4(), uuid4()])
+    async with fresh_database.user_session(alice) as db:
+        await pick.defer(db, alice, picked)
+    [job] = queued_jobs(fresh_url, "test.pick")
+
+    await run_until_idle(queue_settings, fresh_database)
+
+    assert job.args == {
+        "user_id": str(alice),
+        "args": {"task_ids": [str(t) for t in picked.task_ids]},
+    }
+    assert _picked[alice] == picked
+
+
+async def test_a_delayed_job_waits(
+    fresh_database: Database, fresh_url: str, queue_settings: Settings, users: tuple[UUID, UUID]
+) -> None:
+    alice, _ = users
+    async with fresh_database.user_session(alice) as db:
+        await count_tasks.defer(db, alice, delay=timedelta(minutes=15))
+
+    await run_until_idle(queue_settings, fresh_database)
+
+    [job] = queued_jobs(fresh_url, "test.count_tasks")
+    assert job.status == "todo"
+    assert 14 * 60 < job.due_in <= 15 * 60
+    assert alice not in _task_counts
+
+    make_due(fresh_url)
+    await run_until_idle(queue_settings, fresh_database)
+    assert _task_counts[alice] == 0
+
+
+async def test_a_job_that_works_on_its_retry_is_not_reported(
+    fresh_database: Database,
+    fresh_url: str,
+    queue_settings: Settings,
+    users: tuple[UUID, UUID],
+    logs: LogCapture,
+) -> None:
+    alice, _ = users
+    _failures[alice] = [ServiceDownError()]
+    async with fresh_database.user_session(alice) as db:
+        await flaky.defer(db, alice)
+
+    await run_until_idle(queue_settings, fresh_database)
+    [waiting] = queued_jobs(fresh_url)
+    assert (waiting.status, waiting.attempts) == ("todo", 1)
+    assert 0 < waiting.due_in <= 60
+    make_due(fresh_url)
+    await run_until_idle(queue_settings, fresh_database)
+
+    assert queued_jobs(fresh_url) == []
+    [retrying] = logs.events("job_retrying")
+    assert (retrying["job"], retrying["error"], retrying["attempt"]) == (
+        "test.flaky",
+        "ServiceDownError",
+        1,
+    )
+    assert logs.events("job_failed") == []
+
+
+async def test_a_job_that_fails_its_last_retry_is_reported(
+    fresh_database: Database,
+    fresh_url: str,
+    queue_settings: Settings,
+    users: tuple[UUID, UUID],
+    logs: LogCapture,
+) -> None:
+    alice, _ = users
+    _failures[alice] = [ServiceDownError(), ServiceDownError()]
+    async with fresh_database.user_session(alice) as db:
+        await flaky.defer(db, alice)
+
+    await run_until_idle(queue_settings, fresh_database)
+    make_due(fresh_url)
+    await run_until_idle(queue_settings, fresh_database)
+
+    [job] = queued_jobs(fresh_url)
+    assert job.status == "failed"
+    assert len(logs.events("job_retrying")) == 1
+    [failed] = logs.events("job_failed")
+    assert failed["error"] == "ServiceDownError"
+
+
+async def test_a_job_is_retried_only_for_the_errors_it_names(
+    fresh_database: Database,
+    fresh_url: str,
+    queue_settings: Settings,
+    users: tuple[UUID, UUID],
+    logs: LogCapture,
+) -> None:
+    alice, _ = users
+    _failures[alice] = [RuntimeError("a bug, not an outage")]
+    async with fresh_database.user_session(alice) as db:
+        await flaky.defer(db, alice)
+
+    await run_until_idle(queue_settings, fresh_database)
+
+    [job] = queued_jobs(fresh_url)
+    assert job.status == "failed"
+    assert logs.events("job_retrying") == []
+    [failed] = logs.events("job_failed")
+    assert failed["error"] == "RuntimeError"
 
 
 # The fan-out.

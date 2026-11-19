@@ -40,7 +40,9 @@ APP_PRIVILEGES = {
     # Sessions are made and refreshed by the login flow; a user may revoke one.
     "device_sessions": {"SELECT", "UPDATE (revoked_at)"},
     # refresh_tokens and oauth_codes: nothing. Only the login flow reads or writes them.
-    "push_devices": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    # Registration writes tokens as teimerr_system, since it moves a token away
+    # from another user's session. A user's requests and jobs read and delete.
+    "push_devices": {"SELECT", "DELETE"},
     "tasks": {"SELECT", "INSERT", "UPDATE", "DELETE"},
 }
 

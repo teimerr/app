@@ -53,6 +53,12 @@ After that, an admin changes the provider from the app's admin screen, which ope
 
 With `SIGNUP_MODE=invite`, admins create invite links in the app. Each link works once, for 7 days.
 
+## Push notifications
+
+The worker sends notifications to the iOS and Android apps through Expo's push service, which relays them to Apple and Google. There is nothing to set up: every Teimerr server uses Expo's public API, without credentials. The worker needs outbound HTTPS to `exp.host`.
+
+Notifications carry at most a task title and an ID. A phone registers its push token when the app starts; signing the phone out removes it. When Expo is unreachable, the worker tries again after 4 seconds, then 16 seconds, 1 minute, 4 minutes and 17 minutes, and then gives up on that notification.
+
 ## Changing the secret key
 
 Changing `SECRET_KEY` signs nobody out: apps refresh their access tokens on the next request. But the stored client secrets can no longer be read, so nobody can sign in until an admin enters the provider again: run `teimerr setup-code` and finish setup.

@@ -413,6 +413,38 @@
         "title": "Problem",
         "type": "object"
       },
+      "PushTest": {
+        "properties": {
+          "devices": {
+            "description": "How many of the account's devices the notification goes to",
+            "title": "Devices",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "title": "PushTest",
+        "type": "object"
+      },
+      "PushToken": {
+        "properties": {
+          "token": {
+            "description": "The device's Expo push token, from expo-notifications",
+            "examples": [
+              "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]"
+            ],
+            "pattern": "^Expo(nent)?PushToken\\[[^\\[\\]\\s]{1,200}\\]$",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "PushToken",
+        "type": "object"
+      },
       "Ready": {
         "description": "The stream is open. Refetch what is on screen now; from here on, `changed` says what.",
         "properties": {
@@ -827,6 +859,74 @@
         ]
       }
     },
+    "/api/v1/me/push-token": {
+      "delete": {
+        "description": "Stop sending notifications to this device.",
+        "operationId": "remove_push_token_api_v1_me_push_token_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem Details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Push Token",
+        "tags": [
+          "account"
+        ]
+      },
+      "put": {
+        "description": "Send notifications to this device. Call it on every start: the token can change.\n\nA session holds one token, so this replaces any earlier one. A token\nregistered by another session moves here: one device, one account.",
+        "operationId": "register_push_token_api_v1_me_push_token_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem Details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Register Push Token",
+        "tags": [
+          "account"
+        ]
+      }
+    },
     "/api/v1/me/sessions": {
       "get": {
         "description": "The devices signed in to this account, newest first.",
@@ -905,6 +1005,43 @@
           }
         ],
         "summary": "Revoke Session",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/me/test-push": {
+      "post": {
+        "description": "Send a test notification to every device of this account that has notifications on.\n\nTaps while one is still waiting to be sent send nothing more.",
+        "operationId": "send_test_push_api_v1_me_test_push_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushTest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem Details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Test Push",
         "tags": [
           "account"
         ]
