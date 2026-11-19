@@ -4,6 +4,12 @@ from pydantic import ValidationError
 from teimerr.settings import Settings
 
 DATABASE_URL = "postgresql://teimerr:hunter2@db:5432/teimerr"
+SECRET_KEY = "a-random-secret-that-is-long-enough-123"  # noqa: S105 - test value
+
+
+@pytest.fixture(autouse=True)
+def _secret_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SECRET_KEY", SECRET_KEY)
 
 
 def test_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -106,3 +112,101 @@ def test_log_settings_ignore_case(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert settings.log_level == "DEBUG"
     assert settings.log_format == "console"
+
+
+def test_the_secret_key_is_required_and_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("SECRET_KEY", "too-short")
+
+    with pytest.raises(ValidationError, match="at least 32") as error:
+        Settings.from_env()
+
+    assert "too-short" not in str(error.value)
+    monkeypatch.delenv("SECRET_KEY")
+    with pytest.raises(ValidationError, match="secret_key"):
+        Settings.from_env()
+
+
+def test_the_secret_key_never_shows_in_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+
+    settings = Settings.from_env()
+
+    assert SECRET_KEY not in repr(settings)
+    assert settings.secret_key.get_secret_value() == SECRET_KEY
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [
+        ("https://Teimerr.Example/", "https://teimerr.example"),
+        ("https://teimerr.example:8443", "https://teimerr.example:8443"),
+        ("http://localhost:8000", "http://localhost:8000"),
+        ("http://127.0.0.1:8000/", "http://127.0.0.1:8000"),
+    ],
+)
+def test_the_base_url_is_an_origin(
+    monkeypatch: pytest.MonkeyPatch, base_url: str, expected: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("BASE_URL", base_url)
+
+    assert Settings.from_env().base_url == expected
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://teimerr.example",
+        "https://teimerr.example/app",
+        "https://teimerr.example?x=1",
+        "teimerr.example",
+        "ftp://teimerr.example",
+        "https://user:pass@teimerr.example",
+        "https://teimerr.example:notaport",
+    ],
+)
+def test_other_base_urls_are_refused(monkeypatch: pytest.MonkeyPatch, base_url: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("BASE_URL", base_url)
+
+    with pytest.raises(ValidationError, match="base_url"):
+        Settings.from_env()
+
+
+def test_sign_up_is_invite_only_unless_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    assert Settings.from_env().signup_mode == "invite"
+
+    monkeypatch.setenv("SIGNUP_MODE", "Open")
+    assert Settings.from_env().signup_mode == "open"
+
+    monkeypatch.setenv("SIGNUP_MODE", "closed")
+    with pytest.raises(ValidationError, match="signup_mode"):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("127.0.0.1", "127.0.0.1"),
+        (" 172.16.0.0/12 , 10.0.0.1 ", "172.16.0.0/12,10.0.0.1"),
+        ("*", "*"),
+        ("fd00::/8", "fd00::/8"),
+    ],
+)
+def test_trusted_proxies_are_addresses_or_networks(
+    monkeypatch: pytest.MonkeyPatch, value: str, expected: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("TRUSTED_PROXIES", value)
+
+    assert Settings.from_env().trusted_proxies == expected
+
+
+def test_trusted_proxies_refuse_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("TRUSTED_PROXIES", "caddy")
+
+    with pytest.raises(ValidationError, match="not an address"):
+        Settings.from_env()

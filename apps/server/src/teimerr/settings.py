@@ -6,9 +6,11 @@ live in the database too. docs/configuration.md documents every field, and a
 test keeps the two in step.
 """
 
+import ipaddress
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sentry_sdk.utils import BadDsn, Dsn
 from sqlalchemy.engine import URL, make_url
@@ -16,6 +18,11 @@ from sqlalchemy.exc import ArgumentError
 
 # The database URL may name no driver or psycopg; the server always uses psycopg 3.
 _DATABASE_SCHEMES = frozenset({"postgres", "postgresql", "postgresql+psycopg"})
+# Plain http only on this machine: OAuth (RFC 8252 §7.3) and Google allow it there.
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+MIN_SECRET_KEY_LENGTH = 32
+
+type SignupMode = Literal["open", "invite"]
 
 
 class Settings(BaseSettings):
@@ -46,6 +53,21 @@ class Settings(BaseSettings):
     app_sentry_dsn: str | None = Field(
         default=None,
         description="Handed to the app through server-info; the app reports crashes only if set",
+    )
+    base_url: str = Field(
+        default="http://localhost:8000",
+        description="The address people and apps reach this server at, e.g. https://teimerr.example",
+    )
+    secret_key: SecretStr = Field(
+        description="A random secret of at least 32 characters; tokens and stored secrets use it",
+    )
+    signup_mode: SignupMode = Field(
+        default="invite",
+        description="invite: after the first admin, only with an invite link. open: anyone",
+    )
+    trusted_proxies: str = Field(
+        default="127.0.0.1",
+        description="Proxies whose X-Forwarded-For the server believes: addresses, networks or *",
     )
 
     @classmethod
@@ -93,6 +115,55 @@ class Settings(BaseSettings):
             raise ValueError("phones send crash reports over the internet, so use an https:// DSN")
         return value
 
+    @field_validator("base_url")
+    @classmethod
+    def _origin(cls, value: str) -> str:
+        parts = urlsplit(value.strip())
+        try:
+            host = parts.hostname
+            parts.port  # noqa: B018 - raises for a malformed port
+        except ValueError:
+            raise ValueError("not a URL") from None
+        if parts.scheme not in {"https", "http"} or not host:
+            raise ValueError("use the full address, e.g. https://teimerr.example")
+        if parts.scheme == "http" and host not in _LOOPBACK_HOSTS:
+            raise ValueError("use https://; login providers accept http only for localhost")
+        if parts.path.strip("/") or parts.query or parts.fragment or parts.username:
+            raise ValueError("use the server's origin only, without a path, e.g. https://host")
+        return f"{parts.scheme}://{parts.netloc.lower()}"
+
+    @field_validator("secret_key")
+    @classmethod
+    def _long_enough(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value()) < MIN_SECRET_KEY_LENGTH:
+            raise ValueError(
+                f"use at least {MIN_SECRET_KEY_LENGTH} random characters, "
+                "e.g. from `openssl rand -base64 32`"
+            )
+        return value
+
+    @field_validator("signup_mode", mode="before")
+    @classmethod
+    def _signup_lower_case(cls, value: object) -> object:
+        return value.lower() if isinstance(value, str) else value
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _addresses(cls, value: str) -> str:
+        entries = [entry.strip() for entry in value.split(",") if entry.strip()]
+        for entry in entries:
+            if entry == "*":
+                continue
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError:
+                raise ValueError(f"{entry!r} is not an address or network") from None
+        return ",".join(entries)
+
     @property
     def sqlalchemy_url(self) -> URL:
         return make_url(self.database_url).set(drivername="postgresql+psycopg")
+
+    @property
+    def https(self) -> bool:
+        return self.base_url.startswith("https://")

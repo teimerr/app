@@ -4,19 +4,38 @@ pytest puts this folder on the path (`pythonpath` in pyproject.toml), so a test
 in any subfolder imports these as `from support import …`.
 """
 
+import base64
+import hashlib
 import io
 import json
+import secrets
+import time
 import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
+from uuid import UUID
 
+import anyio
+import httpx2
 import psycopg
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
+from fastapi.testclient import TestClient
+from joserfc import jwt
+from joserfc.jwk import KeySet, RSAKey
 from psycopg import sql
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from teimerr.db.database import Database, create_db_engine
+from teimerr.db.models import Client, UserRole
+from teimerr.services import accounts, login_providers, sessions, tokens
+from teimerr.services.accounts import Identity
+from teimerr.services.keys import InstanceKeys
+from teimerr.services.login_providers import ProviderConfig
 from teimerr.settings import Settings
 from teimerr.web.deps import DatabaseDep
 from teimerr.web.errors import ApiError
@@ -42,8 +61,20 @@ def drop_database(server_url: str, url: str) -> None:
         )
 
 
+# Tests run against https://testserver, so the flow cookie's Secure flag holds.
+TEST_BASE_URL = "https://testserver"
+TEST_SECRET_KEY = "test-secret-key-that-is-long-enough-1234"  # noqa: S105 - test value
+
+
 def make_settings(database_url: str, **overrides: Any) -> Settings:
-    return Settings(database_url=database_url, **overrides)
+    return Settings.model_validate(
+        {
+            "database_url": database_url,
+            "secret_key": TEST_SECRET_KEY,
+            "base_url": TEST_BASE_URL,
+            **overrides,
+        }
+    )
 
 
 class LogCapture:
@@ -110,3 +141,291 @@ async def database_crash(person: Person, database: DatabaseDep) -> None:
             await connection.execute(
                 text("INSERT INTO people VALUES (:email)"), {"email": person.email}
             )
+
+
+def random_client_address() -> tuple[str, int]:
+    """A client address of its own, so per-address rate limits don't carry over between tests."""
+    octets = [secrets.randbelow(256), secrets.randbelow(256), 1 + secrets.randbelow(254)]
+    return (f"10.{octets[0]}.{octets[1]}.{octets[2]}", 50000)
+
+
+# A login provider for tests, answering where Google would: discovery, keys, and
+# the token endpoint. The browser's visit to Google is `FakeGoogle.consent`.
+
+
+def pkce_pair() -> tuple[str, str]:
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+    return verifier, challenge.rstrip(b"=").decode()
+
+
+@dataclass
+class _PendingCode:
+    claims: dict[str, Any]
+    client_id: str
+    redirect_uri: str
+    code_challenge: str
+
+
+@dataclass
+class FakeGoogle:
+    client_id: str = "fake-client.apps.googleusercontent.com"
+    client_secret: str = "fake-client-secret"  # noqa: S105 - test value
+    issuer: str = "https://accounts.google.com"
+    reachable: bool = True
+    _key: RSAKey = field(default_factory=lambda: _FAKE_GOOGLE_KEY)
+    _codes: dict[str, _PendingCode] = field(default_factory=dict[str, _PendingCode])
+
+    def transport(self) -> httpx2.MockTransport:
+        return httpx2.MockTransport(self._handle)
+
+    def consent(
+        self,
+        authorization_url: str,
+        *,
+        sub: str,
+        email: str | None = None,
+        email_verified: bool = True,
+        name: str | None = "Ada",
+        nonce: str | None = None,
+    ) -> str:
+        """The person signs in at Google; the path on Teimerr that Google sends them back to."""
+        query = dict(parse_qsl(urlsplit(authorization_url).query))
+        assert query["code_challenge_method"] == "S256"
+        assert query["scope"] == "openid email profile"
+        code = secrets.token_urlsafe(16)
+        claims: dict[str, Any] = {
+            "sub": sub,
+            "email": email if email is not None else f"{sub}@example.com",
+            "email_verified": email_verified,
+            "name": name,
+            "nonce": nonce if nonce is not None else query["nonce"],
+        }
+        self._codes[code] = _PendingCode(
+            claims=claims,
+            client_id=query["client_id"],
+            redirect_uri=query["redirect_uri"],
+            code_challenge=query["code_challenge"],
+        )
+        redirect = urlsplit(query["redirect_uri"])
+        return f"{redirect.path}?{urlencode({'code': code, 'state': query['state']})}"
+
+    def deny(self, authorization_url: str) -> str:
+        """The person cancels at Google."""
+        query = dict(parse_qsl(urlsplit(authorization_url).query))
+        redirect = urlsplit(query["redirect_uri"])
+        return f"{redirect.path}?{urlencode({'error': 'access_denied', 'state': query['state']})}"
+
+    def _handle(self, request: httpx2.Request) -> httpx2.Response:
+        if not self.reachable:
+            raise httpx2.ConnectError("unreachable", request=request)
+        match request.url.path:
+            case "/.well-known/openid-configuration":
+                return httpx2.Response(
+                    200,
+                    json={
+                        "issuer": self.issuer,
+                        "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+                        "token_endpoint": "https://oauth2.googleapis.com/token",
+                        "jwks_uri": "https://www.googleapis.com/oauth2/v3/certs",
+                        "id_token_signing_alg_values_supported": ["RS256"],
+                    },
+                )
+            case "/oauth2/v3/certs":
+                return httpx2.Response(200, json=KeySet([self._key]).as_dict(private=False))
+            case "/token":
+                return self._token(request)
+            case _:
+                return httpx2.Response(404)
+
+    def _token(self, request: httpx2.Request) -> httpx2.Response:
+        form = dict(parse_qsl(request.content.decode()))
+        pending = self._codes.pop(form.get("code", ""), None)
+        if pending is None:
+            return httpx2.Response(400, json={"error": "invalid_grant"})
+        authorization = request.headers.get("authorization", "")
+        expected = base64.b64encode(f"{self.client_id}:{self.client_secret}".encode()).decode()
+        verifier = form.get("code_verifier", "")
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        if (
+            authorization != f"Basic {expected}"
+            or pending.client_id != self.client_id
+            or form.get("redirect_uri") != pending.redirect_uri
+            or challenge.rstrip(b"=").decode() != pending.code_challenge
+        ):
+            return httpx2.Response(400, json={"error": "invalid_grant"})
+        now = int(time.time())
+        claims = {
+            "iss": self.issuer,
+            "aud": self.client_id,
+            "iat": now,
+            "exp": now + 3600,
+            **{key: value for key, value in pending.claims.items() if value is not None},
+        }
+        id_token = jwt.encode({"alg": "RS256", "kid": "fake"}, claims, self._key)
+        return httpx2.Response(
+            200,
+            json={
+                "access_token": secrets.token_urlsafe(16),
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "scope": "openid email profile",
+                "id_token": id_token,
+            },
+        )
+
+
+_FAKE_GOOGLE_KEY = RSAKey.generate_key(2048, parameters={"kid": "fake"})
+
+
+def with_database[T](url: str, work: Callable[[Database], Awaitable[T]]) -> T:
+    """Run async database work from a sync test, on a connection pool of its own."""
+
+    async def run() -> T:
+        database = Database(create_db_engine(make_settings(url)))
+        try:
+            return await work(database)
+        finally:
+            await database.dispose()
+
+    return anyio.run(run)
+
+
+def identity(sub: str, *, email: str | None = None, verified: bool = True) -> Identity:
+    return Identity(
+        provider="google",
+        issuer="https://accounts.google.com",
+        subject=sub,
+        email=email if email is not None else f"{sub}@example.com",
+        email_verified=verified,
+        name="Ada",
+    )
+
+
+async def add_user(database: Database, sub: str, role: UserRole = "member") -> UUID:
+    """A user who signs in with Google as `sub`."""
+    async with database.system_session() as db:
+        return await accounts.create_user(db, identity(sub), role=role)
+
+
+@dataclass(frozen=True)
+class SignedIn:
+    user_id: UUID
+    session_id: UUID
+    access_token: str
+    refresh_token: str
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.access_token}"}
+
+
+async def sign_in_directly(
+    database: Database, settings: Settings, user_id: UUID, client: Client = "ios"
+) -> SignedIn:
+    """A device session and its tokens, made the way /oauth/token makes them."""
+    session_id = uuid.uuid7()
+    refresh_token = tokens.new_secret()
+    async with database.system_session() as db:
+        await sessions.create_session(
+            db,
+            session_id=session_id,
+            user_id=user_id,
+            client=client,
+            device_name="Test phone",
+            refresh_token=refresh_token,
+        )
+    access_token = tokens.issue_access_token(
+        InstanceKeys.from_settings(settings),
+        settings.base_url,
+        user_id=user_id,
+        session_id=session_id,
+        client_id=f"teimerr-{client}",
+    )
+    return SignedIn(user_id, session_id, access_token, refresh_token)
+
+
+async def save_google(database: Database, settings: Settings, google: FakeGoogle) -> None:
+    config = ProviderConfig("google", google.client_id, google.client_secret)
+    async with database.system_session() as db:
+        await login_providers.save(
+            db, InstanceKeys.from_settings(settings), config, updated_by=None
+        )
+
+
+# The app's side of signing in: PKCE, the trip through the browser, the code swap.
+
+NATIVE_CLIENT = ("teimerr-ios", "teimerr://auth")
+WEB_CLIENT = ("teimerr-web", f"{TEST_BASE_URL}/auth")
+
+
+def authorize_params(
+    challenge: str, client: tuple[str, str] = NATIVE_CLIENT, **extra: str
+) -> dict[str, str]:
+    client_id, redirect_uri = client
+    return {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "state": "app-state",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        **extra,
+    }
+
+
+def browser_sign_in(
+    browser: TestClient,
+    google: FakeGoogle,
+    *,
+    sub: str,
+    client: tuple[str, str] = NATIVE_CLIENT,
+    email: str | None = None,
+    email_verified: bool = True,
+    **extra: str,
+) -> tuple[str, str]:
+    """Sign in through the browser. The redirect back to the app, and the PKCE verifier."""
+    verifier, challenge = pkce_pair()
+    login_page = browser.get(
+        "/oauth/authorize", params=authorize_params(challenge, client, **extra)
+    )
+    assert login_page.status_code == 200, login_page.text
+    to_google = browser.get("/oauth/login/google")
+    assert to_google.status_code == 302, to_google.text
+    back = browser.get(
+        google.consent(
+            to_google.headers["location"], sub=sub, email=email, email_verified=email_verified
+        )
+    )
+    assert back.status_code == 302, back.text
+    return back.headers["location"], verifier
+
+
+def redirect_params(location: str) -> dict[str, str]:
+    return dict(parse_qsl(urlsplit(location).query))
+
+
+def swap_code(
+    client: TestClient, location: str, verifier: str, app: tuple[str, str] = NATIVE_CLIENT
+) -> httpx2.Response:
+    client_id, redirect_uri = app
+    return client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": redirect_params(location)["code"],
+            "redirect_uri": redirect_uri,
+            "client_id": client_id,
+            "code_verifier": verifier,
+            "device_name": "Ada's phone",
+        },
+    )
+
+
+def refresh(
+    client: TestClient, refresh_token: str | None, client_id: str = "teimerr-ios"
+) -> httpx2.Response:
+    data = {"grant_type": "refresh_token", "client_id": client_id}
+    if refresh_token is not None:
+        data["refresh_token"] = refresh_token
+    return client.post("/oauth/token", data=data)

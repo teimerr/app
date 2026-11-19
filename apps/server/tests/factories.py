@@ -9,7 +9,9 @@ from teimerr.db.models import (
     AuthIdentity,
     Base,
     DeviceSession,
+    OAuthCode,
     PushDevice,
+    RefreshToken,
     Task,
     User,
     UserRole,
@@ -22,14 +24,31 @@ def device_session(user_id: UUID) -> DeviceSession:
         id=uuid7(),
         user_id=user_id,
         client="ios",
-        refresh_hash=uuid4().bytes,
-        family_id=uuid7(),
         expires_at=datetime.now(UTC) + timedelta(days=30),
     )
 
 
 def expo_token() -> str:
     return f"ExponentPushToken[{uuid4().hex}]"
+
+
+def _refresh_token(user_id: UUID) -> list[Base]:
+    session = device_session(user_id)
+    return [session, RefreshToken(user_id=user_id, session_id=session.id, token_hash=uuid4().bytes)]
+
+
+def _oauth_code(user_id: UUID) -> list[Base]:
+    return [
+        OAuthCode(
+            user_id=user_id,
+            code_hash=uuid4().bytes,
+            client_id="teimerr-ios",
+            redirect_uri="teimerr://auth",
+            code_challenge="x" * 43,
+            code_challenge_method="S256",
+            expires_at=datetime.now(UTC) + timedelta(minutes=2),
+        )
+    ]
 
 
 def _push_device(user_id: UUID) -> list[Base]:
@@ -52,6 +71,8 @@ ROW_FACTORIES: dict[str, Callable[[UUID], list[Base]]] = {
         )
     ],
     "device_sessions": lambda user_id: [device_session(user_id)],
+    "refresh_tokens": _refresh_token,
+    "oauth_codes": _oauth_code,
     "push_devices": _push_device,
     "tasks": lambda user_id: [Task(user_id=user_id, title="Water the plants")],
 }

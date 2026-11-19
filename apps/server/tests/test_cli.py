@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import time
 import httpx2
 import pytest
 
-from support import create_database, drop_database
+from support import TEST_SECRET_KEY, create_database, drop_database
 
 STARTUP_TIMEOUT_SECONDS = 20
 
@@ -33,11 +34,10 @@ def _run_teimerr(*args: str, env: dict[str, str]) -> subprocess.Popen[str]:
 
 
 @pytest.mark.db
-def test_web_serves_the_api_and_logs_only_json(database_url: str) -> None:
+def test_web_serves_the_api_and_logs_only_json(migrated_database_url: str) -> None:
     port = _free_port()
-    process = _run_teimerr(
-        "web", "--port", str(port), env={**os.environ, "DATABASE_URL": database_url}
-    )
+    env = {**os.environ, "DATABASE_URL": migrated_database_url, "SECRET_KEY": TEST_SECRET_KEY}
+    process = _run_teimerr("web", "--port", str(port), env=env)
     try:
         deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
         while True:
@@ -61,7 +61,8 @@ def test_web_serves_the_api_and_logs_only_json(database_url: str) -> None:
 
 def _migrate(url: str) -> tuple[int, list[str]]:
     """Runs `teimerr migrate`; returns the exit code and the logged events."""
-    process = _run_teimerr("migrate", env={**os.environ, "DATABASE_URL": url})
+    env = {**os.environ, "DATABASE_URL": url, "SECRET_KEY": TEST_SECRET_KEY}
+    process = _run_teimerr("migrate", env=env)
     _, stderr = process.communicate(timeout=60)
     return process.returncode, [str(json.loads(line)["event"]) for line in stderr.splitlines()]
 
@@ -97,3 +98,20 @@ def test_web_does_not_print_the_database_password() -> None:
     assert process.returncode == 2
     assert "DATABASE_URL" in stderr
     assert "hunter2" not in stderr
+
+
+@pytest.mark.db
+def test_setup_code_prints_a_code_that_opens_setup(migrated_database_url: str) -> None:
+    env = {
+        **os.environ,
+        "DATABASE_URL": migrated_database_url,
+        "SECRET_KEY": TEST_SECRET_KEY,
+        "BASE_URL": "https://teimerr.example",
+    }
+    process = _run_teimerr("setup-code", env=env)
+    stdout, _ = process.communicate(timeout=60)
+
+    assert process.returncode == 0
+    assert "Open https://teimerr.example/setup and enter this code" in stdout
+    code = next(line.strip() for line in stdout.splitlines() if line.startswith("    "))
+    assert re.fullmatch(r"[0-9A-Z]{5}(-[0-9A-Z]{5}){3}", code)

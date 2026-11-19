@@ -27,20 +27,20 @@ pnpm e2e:coverage && pnpm e2e      # Playwright against the exported web build
 pnpm api:generate                  # after any API change; commit the result
 ```
 
-Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr`, then `uv run teimerr migrate` and `LOG_FORMAT=console uv run teimerr web`. [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run.
+Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr` and `export SECRET_KEY=$(openssl rand -base64 32)`, then `uv run teimerr migrate` and `LOG_FORMAT=console uv run teimerr web`. The log prints a setup code for `http://localhost:8000/setup`. [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `apps/server/` | Python: FastAPI web + worker (uv). Package `teimerr` in `src/`: `db/`, `web/`, `observability/`; `tests/` mirrors it. |
+| `apps/server/` | Python: FastAPI web + worker (uv). Package `teimerr` in `src/`: `db/`, `services/`, `web/`, `observability/`; `tests/` mirrors it. |
 | `apps/app/` | Expo app. Screens in `src/app/` (Expo Router), Playwright specs in `e2e/`. |
 | `packages/core/` | Pure TypeScript shared by the app: time, formatting, server address. |
 | `packages/api-client/` | Generated from the server's OpenAPI spec. Never edit by hand. |
 | `deploy/compose/` | Self-host Docker Compose. |
 | `evals/` | Eval runner and synthetic fixtures. |
 
-Inside `teimerr`, each part imports only the parts below it: `settings`, then `observability` and `db`, then `web`, then `cli`. Only `web` imports FastAPI or Starlette, so the logic that the API and the jobs share stays free of HTTP. A new top-level package needs an entry in `MAY_IMPORT` first (decision 0018). [test_layering] Helpers that tests import live in `tests/support.py`, and fixtures live in `conftest.py`.
+Inside `teimerr`, each part imports only the parts below it: `settings`, then `observability` and `db`, then `services`, then `web`, then `cli`. Only `web` imports FastAPI or Starlette, so the logic that the API and the jobs share stays free of HTTP. Only `web.oauth` imports authlib (decision 0019). A new top-level package needs an entry in `MAY_IMPORT` first (decision 0018). [test_layering] Helpers that tests import live in `tests/support.py`, and fixtures live in `conftest.py`.
 
 ## Multi-user rules
 
@@ -53,18 +53,19 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 - Environment settings describe the instance only and live in `teimerr.settings.Settings`, documented in [docs/configuration.md](docs/configuration.md). Per-user preferences and login providers live in the database (decision 0015). [test: every setting documented]
 - Async all the way: no sync SQLAlchemy sessions or engines, no blocking calls in async code. [ruff TID251, ASYNC]
 - Postgres: JSONB never JSON, `timestamptz`, text never `varchar`, state columns are text with a CHECK constraint, keys from `uuidv7()`. [test_schema; ruff TID251 for `JSON` and `Enum`]
-- Rows come back whole from a write: models keep `Base`'s `eager_defaults`, and nullable columns are declared with `_nullable()`. Sessions close with their block, so a value left to load later can't be read. [test_models]
+- Rows come back whole from a write: models keep `Base`'s `eager_defaults`, and nullable columns are declared with `_nullable()`. Sessions close with their block, so a value left to load later can't be read. ORM attributes take Python values, never SQL expressions (`expires_at=datetime.now(UTC) + …`, not `func.now() + …`); use `update().values()` for SQL-side values. [test_models; the session refuses to flush a SQL expression]
 - Migrations are hand-written SQL in `apps/server/src/teimerr/db/migrations/versions/`; start one with `uv run alembic -c apps/server/alembic.ini revision --rev-id 0002 -m "…"`. A table's row-level security and grants go into the migration that creates it. Change `teimerr.db.models` with it. [test_migrations: models match, every revision downgrades]
 - Routers stay thin. Logic lives in services that the API and the jobs both call.
-- App-facing endpoints live under `/api/v1`. The only routes outside it are `GET /api/server-info`, which tells an app what a server supports, and the health checks `/healthz` and `/readyz`, which deployments depend on. The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [test_api_contract; CI: oasdiff breaking-change check, generated client up to date]
-- Every error response is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.web.errors.ApiError`, never `HTTPException`. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]
+- App-facing endpoints live under `/api/v1`. Outside it are only `GET /api/server-info`, which tells an app what a server supports, the health checks `/healthz` and `/readyz`, which deployments depend on, and, left out of the OpenAPI spec, the OAuth endpoints under `/oauth/` and the server-rendered `/setup` and `/invite` pages (decision 0019). The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [test_api_contract, including the list of routes outside the spec; CI: oasdiff breaking-change check, generated client up to date]
+- Every error response of the API is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.web.errors.ApiError`, never `HTTPException`. The OAuth endpoints answer with OAuth errors (RFC 6749 §5.2), and the pages with HTML. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]
+- An API route that needs the caller takes `CallerDep` (or `AdminDep`) from `teimerr.web.auth`: a valid access token whose device session is still active. Login and setup routes take `rate_limited(…)`, counted per client address in Postgres.
 - The app talks to whichever server the user chose. No hard-coded Teimerr hostnames [ESLint]; features come from `GET /api/server-info`.
 - Code that ships to phones (`apps/app/src`, `packages/*/src`) can't assume web or Node globals behave the same on React Native. [ESLint: no global `URL`]
 
 ## Logs and error reports
 
 - Log with `structlog.stdlib.get_logger(__name__)` and key-value pairs: `log.info("task_created", task_id=task.id)`. Every line carries `request_id` during a request.
-- Logs and exception messages hold IDs, not content: no task titles, email text, tokens or query strings. Logs and error reports replace the messages of libraries that quote rows or input (`teimerr.observability.redaction`), and error reports drop request data and local variables [test_request_context, test_error_tracking]. The messages of our own exceptions are kept, so they must not contain content either.
+- Logs and exception messages hold IDs, not content: no task titles, email text, tokens or query strings. Secrets that travel in URLs (invite and setup codes) go in the query string, which the access log leaves out, never in the path. The one secret logged on purpose is the first-start setup code (decision 0015). Logs and error reports replace the messages of libraries that quote rows or input (`teimerr.observability.redaction`), and error reports drop request data and local variables [test_request_context, test_error_tracking]. The messages of our own exceptions are kept, so they must not contain content either.
 
 ## Tests
 

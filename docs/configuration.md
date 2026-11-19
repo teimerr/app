@@ -7,6 +7,10 @@ An empty value counts as unset, so `SENTRY_DSN=` in an `.env` file switches erro
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `DATABASE_URL` | required | Postgres connection URL, `postgresql://user:password@host:5432/dbname`. `postgres://` works too, and so does a Unix socket: `postgresql:///dbname?host=/var/run/postgresql`. The server always connects with psycopg 3, so naming another driver is an error. |
+| `SECRET_KEY` | required | At least 32 random characters, for example from `openssl rand -base64 32`. The server derives every key from it: the one that signs access tokens, the one that encrypts stored client secrets, and the ones for the login cookie and rate limits (decision 0020). Keep it secret and keep it stable; see "Changing the secret key" below. |
+| `BASE_URL` | `http://localhost:8000` | The address people and apps reach this server at, such as `https://teimerr.example`: scheme and host, no path. Login redirects, the setup page and tokens name it, so it must match what the browser shows. Plain `http://` works only for `localhost`. |
+| `SIGNUP_MODE` | `invite` | `invite`: after the first admin, a new person needs an invite link from an admin. `open`: anyone who can sign in with the login provider gets an account. |
+| `TRUSTED_PROXIES` | `127.0.0.1` | The reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` the server believes, as comma-separated addresses or networks, or `*` for any. Rate limits count by the client address, so set it to your proxy: in Docker Compose, the network Caddy is on (for example `172.16.0.0/12`). |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, in any case. Health checks are logged at `DEBUG`. |
 | `LOG_FORMAT` | `json` | `json` writes one JSON object per line to stderr. `console` is easier to read during development. |
 | `SENTRY_DSN` | unset | Sends the server's unhandled exceptions to Sentry, or to a service that accepts Sentry's SDK, such as GlitchTip. See "Error reports" below. |
@@ -18,6 +22,7 @@ An empty value counts as unset, so `SENTRY_DSN=` in an `.env` file switches erro
 ```sh
 docker compose up -d --wait db
 export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr
+export SECRET_KEY=$(openssl rand -base64 32)   # keep the same one between runs
 uv run teimerr migrate
 LOG_FORMAT=console uv run teimerr web
 ```
@@ -31,6 +36,23 @@ Teimerr needs Postgres 18 or newer with the pgvector extension, for example the 
 - **A direct connection.** Point `DATABASE_URL` at Postgres itself, not at a connection pooler. Every connection starts with a role set in its startup options, which a pooler may drop or share between clients, and live updates (0.5) hold `LISTEN` connections.
 - **The login in `DATABASE_URL` owns the schema.** It should own the database. The first `teimerr migrate` installs `vector` and creates two roles without login, `teimerr_app` and `teimerr_system`, which the server switches to while it works (decision 0017). That needs a superuser, or a login with `CREATEROLE` on a server where pgvector is already installed, which is what managed Postgres providers usually give their admin user.
 - **Roles belong to the whole Postgres server**, not to one database, so several Teimerr databases on one server share them. If another login created them, the migration stops and prints the `GRANT` for a superuser to run.
+
+## First start and login providers
+
+A new server has no login provider, so nobody can sign in yet. While it has no users, `teimerr web` writes a setup code and the address of the setup page to its log at every start (event `setup_code`; codes last 24 hours). Open `BASE_URL/setup`, enter the code, and add a login provider:
+
+1. In a Google Cloud project of your own, create an OAuth client of type **Web application**.
+2. Add the redirect URI the setup page shows, `BASE_URL/oauth/callback/google`.
+3. Set the OAuth consent screen to **In production**. Login asks only for `openid email profile`, which needs no verification by Google. (Phase 2 adds calendar scopes to the same client.)
+4. Paste the client ID and secret into the setup page and sign in with Google there. The provider is saved only once that sign-in works, and you become the server's admin.
+
+After that, an admin changes the provider from the app's admin screen, which opens the same page. If the provider stops working (say the client was deleted), run `teimerr setup-code` on the server: it prints a code that opens the page without signing in, valid for an hour. Whoever finishes setup with it becomes an admin.
+
+With `SIGNUP_MODE=invite`, admins create invite links in the app. Each link works once, for 7 days.
+
+## Changing the secret key
+
+Changing `SECRET_KEY` signs nobody out: apps refresh their access tokens on the next request. But the stored client secrets can no longer be read, so nobody can sign in until an admin enters the provider again: run `teimerr setup-code` and finish setup.
 
 ## Error reports
 

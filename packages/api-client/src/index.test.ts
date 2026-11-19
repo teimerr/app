@@ -26,6 +26,8 @@ it('types server-info, which the app reads before anything else', async () => {
     features: [],
     min_app_version: '0.0.0',
     app_error_reporting: null,
+    login_methods: ['google'],
+    signup_mode: 'invite',
   } satisfies ServerInfo;
   const client = createApiClient({
     baseUrl: 'https://example.org',
@@ -36,6 +38,7 @@ it('types server-info, which the app reads before anything else', async () => {
 
   expect(data?.api_versions).toEqual(['v1']);
   expect(data?.app_error_reporting).toBeNull();
+  expect(data?.login_methods).toEqual(['google']);
 });
 
 it('types error responses as problems', async () => {

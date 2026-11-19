@@ -1,18 +1,23 @@
 """The `teimerr` command.
 
 `teimerr migrate` brings the database schema up to date; run it before `web`
-after every upgrade. `teimerr web` serves the API. `worker` follows in 0.5.
+after every upgrade. `teimerr web` serves the API. `teimerr setup-code` prints
+a code that opens /setup, for an instance whose login provider stopped
+working. `worker` follows in 0.5.
 """
 
 import argparse
+import asyncio
 import sys
 
 import uvicorn
 from pydantic import ValidationError
 
+from teimerr.db.database import Database, create_db_engine
 from teimerr.db.migrate import upgrade
 from teimerr.observability.error_tracking import init_error_tracking
 from teimerr.observability.logs import configure_logging
+from teimerr.services import setup
 from teimerr.settings import Settings
 from teimerr.web.app import create_app
 
@@ -27,6 +32,9 @@ def main(argv: list[str] | None = None) -> None:
     web.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 inside a container")
     web.add_argument("--port", type=int, default=8000)
     commands.add_parser("migrate", help="bring the database schema up to date")
+    commands.add_parser(
+        "setup-code", help="print a one-time code that opens /setup, e.g. when locked out"
+    )
     args = parser.parse_args(argv)
 
     settings = _load_settings()
@@ -35,6 +43,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "migrate":
         upgrade(settings.sqlalchemy_url)
         return
+    if args.command == "setup-code":
+        asyncio.run(_print_setup_code(settings))
+        return
     uvicorn.run(
         create_app(settings),
         host=args.host,
@@ -42,6 +53,25 @@ def main(argv: list[str] | None = None) -> None:
         log_config=None,  # configure_logging owns logging
         access_log=False,  # RequestContextMiddleware writes the access log
         server_header=False,
+        # The client address and scheme come from X-Forwarded-* only when the
+        # request comes through one of these proxies; rate limits count by it.
+        proxy_headers=True,
+        forwarded_allow_ips=settings.trusted_proxies,
+    )
+
+
+async def _print_setup_code(settings: Settings) -> None:
+    """Shell access already means control of the instance, so this opens no new way in."""
+    database = Database(create_db_engine(settings))
+    try:
+        async with database.system_session() as db:
+            issued = await setup.issue(db, "cli")
+    finally:
+        await database.dispose()
+    sys.stdout.write(
+        f"Open {settings.base_url}/setup and enter this code:\n\n    {issued.code}\n\n"
+        f"It works once, until {issued.expires_at:%Y-%m-%d %H:%M %Z}. Whoever finishes "
+        "setup with it becomes an admin.\n"
     )
 
 

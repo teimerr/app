@@ -42,3 +42,6 @@ Name the file `NNNN-short-kebab-title.md` and keep it to roughly 10 to 30 lines.
 - [0016. App crash reports go to whoever runs the server](0016-app-crash-reports-go-to-the-servers-operator.md)
 - [0017. One database login, two runtime roles, and policies for both](0017-database-roles-and-row-level-security.md)
 - [0018. Server packages by layer, with a test for the imports](0018-server-packages-by-layer.md)
+- [0019. authlib handles both OAuth roles](0019-authlib-for-both-oauth-roles.md)
+- [0020. One SECRET_KEY, with every key derived from it](0020-one-secret-key.md)
+- [0021. Device sessions keep their ID; refresh tokens rotate in their own table](0021-stable-sessions-rotating-refresh-tokens.md)

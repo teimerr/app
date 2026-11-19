@@ -14,11 +14,16 @@ from fastapi.testclient import TestClient
 from factories import new_user
 from support import (
     DEFAULT_TEST_DATABASE_URL,
+    TEST_BASE_URL,
+    FakeGoogle,
     LogCapture,
     create_database,
     drop_database,
     error_routes,
     make_settings,
+    random_client_address,
+    save_google,
+    with_database,
 )
 from teimerr.db.database import Database, create_db_engine
 from teimerr.db.migrate import upgrade
@@ -84,19 +89,47 @@ def _no_settings_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def no_login_providers(migrated_database_url: str) -> None:
+    """Login providers are instance-wide, so a test that counts them starts without any."""
+    with psycopg.connect(migrated_database_url) as conn:
+        conn.execute("SET ROLE teimerr_system")
+        conn.execute("DELETE FROM login_providers")
+
+
+@pytest.fixture
 def settings(migrated_database_url: str) -> Settings:
     return make_settings(migrated_database_url)
 
 
 @pytest.fixture
-def app(settings: Settings) -> FastAPI:
-    return create_app(settings)
+def google() -> FakeGoogle:
+    return FakeGoogle()
+
+
+@pytest.fixture
+def app(settings: Settings, google: FakeGoogle) -> FastAPI:
+    return create_app(settings, provider_transport=google.transport())
+
+
+@pytest.fixture
+def google_login(migrated_database_url: str, settings: Settings, google: FakeGoogle) -> None:
+    """The instance offers Google sign-in, through the fake Google."""
+    with_database(migrated_database_url, lambda database: save_google(database, settings, google))
+
+
+@pytest.fixture
+def browser(app: FastAPI) -> Generator[TestClient]:
+    """A client that, like a browser, keeps cookies, and stops at every redirect."""
+    with TestClient(
+        app, base_url=TEST_BASE_URL, client=random_client_address(), follow_redirects=False
+    ) as client:
+        yield client
 
 
 @pytest.fixture
 def client(app: FastAPI) -> Generator[TestClient]:
     # As a context manager, so the lifespan runs and disposes the engine.
-    with TestClient(app) as client:
+    with TestClient(app, base_url=TEST_BASE_URL, client=random_client_address()) as client:
         yield client
 
 

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Login provider{% endblock %}
+{% block content %}
+  <h1>Add a login provider</h1>
+  <p>People sign in to Teimerr through this provider. Create an OAuth client of type
+     <em>Web application</em> in your Google Cloud project and add this redirect URI to it:</p>
+  <p><code class="copy">{{ redirect_uri }}</code></p>
+  <p class="muted">Teimerr asks Google only for the person's name and email address
+     (<code>openid email profile</code>), which needs no app verification.</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/setup/provider">
+    <input type="hidden" name="kind" value="google">
+    <label for="client_id">Client ID</label>
+    <input id="client_id" name="client_id" value="{{ client_id }}" autocomplete="off" spellcheck="false" required>
+    <label for="client_secret">Client secret</label>
+    <input id="client_secret" name="client_secret" type="password" autocomplete="off" required>
+    <button class="button" type="submit">Test sign-in with Google</button>
+  </form>
+  <p class="muted" style="margin-top: 16px">Nothing is saved until the test sign-in works.</p>
+{% endblock %}

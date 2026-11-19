@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Connection, event, text
+from sqlalchemy import Connection, event, inspect, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import Session, SessionTransaction  # noqa: TID251 - see _ScopedSession
 from sqlalchemy.pool import NullPool
+from sqlalchemy.sql import ClauseElement
 
 from teimerr.settings import Settings
 
@@ -142,6 +143,20 @@ class Database:
 
     async def dispose(self) -> None:
         await self.engine.dispose()
+
+
+@event.listens_for(_ScopedSession, "before_flush")
+def _python_values_only(session: Session, _context: object, _instances: object) -> None:
+    # A SQL expression on an ORM attribute (`row.expires_at = func.now() + …`)
+    # leaves it unloaded after the write, and reading it later needs I/O that a
+    # closed or async session can't do. Use update().values() for SQL-side values.
+    for row in (*session.new, *session.dirty):
+        for name, value in inspect(row).dict.items():
+            if isinstance(value, ClauseElement):
+                raise TypeError(
+                    f"{type(row).__name__}.{name} is a SQL expression. Assign a Python value "
+                    "(e.g. datetime.now(UTC) + …), or write it with update().values()."
+                )
 
 
 @event.listens_for(_ScopedSession, "after_begin")
