@@ -20,11 +20,12 @@ migrations are the only places that choose a role or set `app.user_id`
 (test_db_scoping).
 """
 
+import asyncio
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Self, cast, override
 from uuid import UUID
 
 import psycopg
@@ -34,13 +35,16 @@ from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
-    create_async_engine,
+    create_async_engine,  # noqa: TID251 - every engine is made here
 )
 from sqlalchemy.orm import Session, SessionTransaction  # noqa: TID251 - see _ScopedSession
 from sqlalchemy.pool import NullPool
 from sqlalchemy.sql import ClauseElement
 
 from teimerr.settings import Settings
+
+# How long a cancelled connection attempt may take to finish, so it can be closed.
+_FINISH_CANCELLED_CONNECT_SECONDS = 2
 
 APP_ROLE = "teimerr_app"
 SYSTEM_ROLE = "teimerr_system"
@@ -74,6 +78,50 @@ class _ScopedSession(Session):
     """
 
 
+class AsyncConnection(psycopg.AsyncConnection[Any]):  # noqa: TID251 - the one subclass
+    """psycopg's async connection, closed when its connection attempt is cancelled.
+
+    psycopg 3.3 leaves the socket of a connection attempt cancelled during its
+    handshake open until Python's cycle collector frees it, which may take
+    long. Meanwhile Postgres keeps the backend waiting in `starting` for up to
+    `authentication_timeout` (a minute by default): it counts against
+    `max_connections`, and `DROP DATABASE … WITH (FORCE)` waits for it.
+    Cancelled connects are ordinary: shutting down cancels the live updates'
+    listener, and a request or job can be cancelled while its pool connects.
+
+    So the attempt runs shielded from the caller's cancellation, and when the
+    caller is cancelled, it is let finish (for two seconds at most) and
+    closed. Every async connection the server opens is one of these
+    (`create_db_engine`, `owner_engine`, `connect_listener`,
+    `queue_pool_settings`) [ruff TID251].
+    """
+
+    @override
+    @classmethod
+    async def connect(cls, conninfo: str = "", **kwargs: Any) -> Self:
+        attempt = asyncio.ensure_future(super().connect(conninfo, **kwargs))
+        try:
+            return await asyncio.shield(attempt)
+        except asyncio.CancelledError:
+            await _close_when_connected(attempt)
+            raise
+
+
+async def _close_when_connected[C: AsyncConnection](attempt: asyncio.Future[C]) -> None:
+    try:
+        async with asyncio.timeout(_FINISH_CANCELLED_CONNECT_SECONDS):
+            connection = await asyncio.shield(attempt)
+    except Exception:
+        # It failed, so there is nothing to close; or the server is too slow to wait for.
+        attempt.cancel()
+        return
+    except BaseException:
+        # Cancelled again while waiting: give up on it too.
+        attempt.cancel()
+        raise
+    await connection.close()
+
+
 def create_db_engine(settings: Settings, **options: Any) -> AsyncEngine:
     """The runtime engine. Its connections start as teimerr_app, with no user.
 
@@ -85,13 +133,27 @@ def create_db_engine(settings: Settings, **options: Any) -> AsyncEngine:
         **options.pop("connect_args", {}),
         "options": _starting_as(url, APP_ROLE, f"public,{QUEUE_SCHEMA}"),
     }
+    return _engine(url, connect_args, pool_pre_ping=True, **options)
+
+
+def owner_engine(url: URL) -> AsyncEngine:
+    """An engine for the login in DATABASE_URL itself, without the runtime's
+    role: for the migrations, and for diagnosing a database they haven't set up."""
+    return _engine(url, {}, poolclass=NullPool)
+
+
+def _engine(url: URL, connect_args: dict[str, Any], **options: Any) -> AsyncEngine:
+    conninfo = _libpq_url(url)
+
+    async def connect() -> AsyncConnection:
+        return await AsyncConnection.connect(conninfo, **connect_args)
+
     return create_async_engine(
         url,
         # Keeps bound values (task titles, email addresses) out of exception
         # messages, and so out of logs and error reports.
         hide_parameters=True,
-        pool_pre_ping=True,
-        connect_args=connect_args,
+        async_creator=connect,
         **options,
     )
 
@@ -106,17 +168,18 @@ def queue_pool_settings(settings: Settings) -> dict[str, Any]:
     return {
         "conninfo": _libpq_url(url),
         "kwargs": {"options": _starting_as(url, QUEUE_ROLE, QUEUE_SCHEMA)},
+        "connection_class": AsyncConnection,
     }
 
 
-async def connect_listener(settings: Settings) -> psycopg.AsyncConnection[Any]:
+async def connect_listener(settings: Settings) -> AsyncConnection:
     """A connection of its own for LISTEN, as teimerr_app with no user.
 
     It needs a direct connection to Postgres: a pooler in transaction mode
     (PgBouncer's default) drops LISTEN between transactions.
     """
     url = settings.sqlalchemy_url
-    return await psycopg.AsyncConnection.connect(
+    return await AsyncConnection.connect(
         _libpq_url(url), autocommit=True, options=_starting_as(url, APP_ROLE, "public")
     )
 
@@ -177,7 +240,7 @@ class Database:
         Connects without the role, which every runtime connection would need.
         For diagnosing a failed ping only.
         """
-        engine = create_async_engine(self.engine.url, hide_parameters=True, poolclass=NullPool)
+        engine = owner_engine(self.engine.url)
         try:
             async with engine.connect() as connection:
                 found = await connection.scalar(
@@ -209,7 +272,7 @@ async def rows_affected(session: AsyncSession, statement: Delete | Update) -> in
     return cast(CursorResult[Any], result).rowcount
 
 
-async def driver_connection(session: AsyncSession) -> psycopg.AsyncConnection[Any]:
+async def driver_connection(session: AsyncSession) -> AsyncConnection:
     """The psycopg connection under a session, in the session's transaction.
 
     For libraries that take a psycopg connection, such as Procrastinate when it
@@ -218,9 +281,9 @@ async def driver_connection(session: AsyncSession) -> psycopg.AsyncConnection[An
     connection = await session.connection()
     raw = await connection.get_raw_connection()
     driver = raw.driver_connection
-    if not isinstance(driver, psycopg.AsyncConnection):
-        raise TypeError(f"Expected a psycopg connection, got {type(driver).__name__}")
-    return driver  # pyright: ignore[reportUnknownVariableType]
+    if not isinstance(driver, AsyncConnection):
+        raise TypeError(f"Expected a Teimerr AsyncConnection, got {type(driver).__name__}")
+    return driver
 
 
 @event.listens_for(_ScopedSession, "before_flush")

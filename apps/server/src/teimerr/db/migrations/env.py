@@ -11,9 +11,8 @@ import asyncio
 from alembic import context
 from sqlalchemy import Connection, text
 from sqlalchemy.engine import URL
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool
 
+from teimerr.db.database import owner_engine
 from teimerr.db.models import Base
 from teimerr.settings import Settings
 
@@ -34,7 +33,7 @@ def _run(connection: Connection) -> None:
 
 
 async def _run_online() -> None:
-    engine = create_async_engine(_database_url(), hide_parameters=True, poolclass=NullPool)
+    engine = owner_engine(_database_url())
     try:
         async with engine.connect() as connection:
             await connection.run_sync(_run)

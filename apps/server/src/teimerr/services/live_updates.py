@@ -18,17 +18,16 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from datetime import timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-import psycopg
 import structlog
 from psycopg import sql
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teimerr.db.database import connect_listener
+from teimerr.db.database import AsyncConnection, connect_listener
 from teimerr.settings import Settings
 
 CHANNEL = "teimerr_live_updates"
@@ -123,7 +122,7 @@ async def listen(settings: Settings) -> AsyncGenerator[AsyncIterator[Message]]:
         await connection.close()
 
 
-async def _messages(connection: psycopg.AsyncConnection[Any]) -> AsyncGenerator[Message]:
+async def _messages(connection: AsyncConnection) -> AsyncGenerator[Message]:
     while True:
         notifies = connection.notifies(timeout=_CHECK_AFTER.total_seconds())
         async with aclosing(notifies):
