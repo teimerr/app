@@ -46,3 +46,5 @@ Name the file `NNNN-short-kebab-title.md` and keep it to roughly 10 to 30 lines.
 - [0020. One SECRET_KEY, with every key derived from it](0020-one-secret-key.md)
 - [0021. Device sessions keep their ID; refresh tokens rotate in their own table](0021-stable-sessions-rotating-refresh-tokens.md)
 - [0022. Screens belong to the app; the server's one page shares its theme](0022-screens-belong-to-the-app.md)
+- [0023. The job queue gets its own schema and role; jobs are user jobs or system jobs](0023-job-queue-in-its-own-schema-and-role.md)
+- [0024. The event stream belongs to the device session](0024-event-stream-belongs-to-the-device-session.md)

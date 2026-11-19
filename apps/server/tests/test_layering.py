@@ -1,9 +1,10 @@
 """Which part of the server may import which (decision 0018).
 
 The package is split by what code talks to: `db` to Postgres, `web` to HTTP
-clients, `observability` to logs and error trackers. A part imports only the
-parts listed for it in MAY_IMPORT, so the database layer never reaches into
-HTTP, and code the worker shares with the API never needs the web app.
+clients, `observability` to logs and error trackers, `jobs` to the job queue.
+A part imports only the parts listed for it in MAY_IMPORT, so the database
+layer never reaches into HTTP, and code the worker shares with the API never
+needs the web app.
 """
 
 import ast
@@ -25,10 +26,14 @@ MAY_IMPORT: dict[str, set[str]] = {
     "teimerr.settings": set(),
     "teimerr.observability": BASE,
     "teimerr.db": BASE,
-    "teimerr.services": BASE | {"teimerr.observability", "teimerr.db"},
+    # The queue sits below the services, which define user jobs and queue them.
+    "teimerr.jobs": BASE | {"teimerr.observability", "teimerr.db"},
+    "teimerr.services": BASE | {"teimerr.observability", "teimerr.db", "teimerr.jobs"},
     "teimerr.web": BASE | {"teimerr.observability", "teimerr.db", "teimerr.services"},
+    "teimerr.worker": BASE
+    | {"teimerr.observability", "teimerr.db", "teimerr.jobs", "teimerr.services"},
     "teimerr.cli": BASE
-    | {"teimerr.observability", "teimerr.db", "teimerr.services", "teimerr.web"},
+    | {"teimerr.observability", "teimerr.db", "teimerr.services", "teimerr.web", "teimerr.worker"},
     "teimerr.__main__": {"teimerr.cli"},
 }
 
@@ -39,6 +44,9 @@ WEB_FRAMEWORKS = {"fastapi", "starlette"}
 # authlib's types are partial and its server core is synchronous; one package
 # adapts it, so the rest of the server never sees either (decision 0019).
 AUTHLIB_ADAPTER = "teimerr.web.oauth"
+# Procrastinate's types are partial too, and a job defined straight on it would
+# skip the user scope and the system-job rules of teimerr.jobs (decision 0023).
+PROCRASTINATE_ADAPTER = "teimerr.jobs"
 
 
 def _module_name(path: Path) -> str:
@@ -128,4 +136,19 @@ def test_only_the_oauth_package_imports_authlib() -> None:
     assert offenders == [], (
         f"Only {AUTHLIB_ADAPTER} imports authlib. Add what you need to its server or "
         "providers module and call that instead:\n" + "\n".join(offenders)
+    )
+
+
+def test_only_the_jobs_module_imports_procrastinate() -> None:
+    offenders = [
+        f"{_location(path, line)}: {imported}"
+        for path, module in _MODULES.items()
+        if module != PROCRASTINATE_ADAPTER
+        for line, imported in _imports(path)
+        if imported.split(".")[0] == "procrastinate"
+    ]
+
+    assert offenders == [], (
+        f"Only {PROCRASTINATE_ADAPTER} imports Procrastinate. Define jobs with its "
+        "user_job or system_job, and add what else you need there:\n" + "\n".join(offenders)
     )

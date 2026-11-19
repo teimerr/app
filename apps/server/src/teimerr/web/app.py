@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any, override
@@ -16,6 +17,7 @@ from teimerr.settings import Settings
 from teimerr.web.auth import install_rate_limit_handler
 from teimerr.web.errors import PROBLEM_RESPONSES, install_error_handlers, use_problem_media_type
 from teimerr.web.flow import FlowCookieMiddleware
+from teimerr.web.live import LiveHub
 from teimerr.web.oauth.providers import LoginProviders
 from teimerr.web.oauth.server import TeimerrAuthorizationServer
 from teimerr.web.request_context import RequestContextMiddleware
@@ -59,10 +61,16 @@ def create_app(
         app.state.keys = keys
         app.state.oauth_server = TeimerrAuthorizationServer(resolved.base_url, keys)
         app.state.login_providers = LoginProviders(resolved.base_url, provider_transport)
+        hub = LiveHub(resolved)
+        app.state.live_hub = hub
         await _log_first_start_code(database, resolved)
+        listener = asyncio.create_task(hub.run(), name="live_updates")
         try:
             yield
         finally:
+            listener.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await listener
             await database.dispose()
 
     app = _TeimerrApi(

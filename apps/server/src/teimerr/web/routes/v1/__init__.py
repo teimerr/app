@@ -6,8 +6,9 @@ needs a new version (CI runs oasdiff against the base branch).
 
 from fastapi import APIRouter
 
-from teimerr.web.routes.v1 import admin, me
+from teimerr.web.routes.v1 import admin, events, me
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(me.router)
 router.include_router(admin.router)
+router.include_router(events.router)

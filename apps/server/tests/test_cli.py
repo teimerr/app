@@ -1,17 +1,19 @@
-"""`teimerr web`, run the way a container runs it."""
+"""The `teimerr` commands, run the way a container runs them."""
 
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
 import time
 
 import httpx2
+import psycopg
 import pytest
 
-from support import TEST_SECRET_KEY, create_database, drop_database
+from support import TEST_SECRET_KEY, create_database, drop_database, queued_jobs
 
 STARTUP_TIMEOUT_SECONDS = 20
 
@@ -117,11 +119,42 @@ def test_setup_code_prints_a_code_that_opens_setup(migrated_database_url: str) -
     assert re.fullmatch(r"[0-9A-Z]{5}(-[0-9A-Z]{5}){3}", code)
 
 
-@pytest.mark.parametrize("command", ["web", "setup-code"])
-def test_web_and_setup_code_need_the_secret_key(command: str) -> None:
+@pytest.mark.parametrize("command", ["web", "worker", "setup-code"])
+def test_every_command_but_migrate_needs_the_secret_key(command: str) -> None:
     env = {k: v for k, v in os.environ.items() if k != "SECRET_KEY"}
     process = _run_teimerr(command, env={**env, "DATABASE_URL": "postgresql://u@db/teimerr"})
     _, stderr = process.communicate(timeout=30)
 
     assert process.returncode == 2
     assert "SECRET_KEY is required" in stderr
+
+
+@pytest.mark.db
+def test_worker_runs_the_system_jobs_and_stops_on_sigterm(fresh_url: str) -> None:
+    env = {**os.environ, "DATABASE_URL": fresh_url, "SECRET_KEY": TEST_SECRET_KEY}
+    process = _run_teimerr("worker", env=env)
+    try:
+        # The per-minute system jobs are due at once. Successful jobs are deleted.
+        deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+        while not _system_jobs_ran(fresh_url):
+            assert process.poll() is None, process.communicate()[1]
+            assert time.monotonic() < deadline, "the worker ran no system job"
+            time.sleep(0.2)
+    finally:
+        process.send_signal(signal.SIGTERM)
+        _, stderr = process.communicate(timeout=20)
+
+    assert process.returncode == 0, stderr
+    events = [json.loads(line)["event"] for line in stderr.splitlines() if line]
+    assert "worker_started" in events
+    assert any(event.startswith("Stopped worker") for event in events), events
+
+
+def _system_jobs_ran(url: str) -> bool:
+    """Whether fan_out was queued and is gone again: deleted, because it succeeded."""
+    with psycopg.connect(url) as conn:
+        deferred = conn.execute(
+            "SELECT count(*) FROM procrastinate.procrastinate_periodic_defers "
+            "WHERE task_name = 'fan_out'"
+        ).fetchone()
+    return deferred is not None and deferred[0] > 0 and queued_jobs(url, "fan_out") == []

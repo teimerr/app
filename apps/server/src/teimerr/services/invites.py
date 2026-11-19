@@ -72,6 +72,16 @@ async def revoke_invite(db: AsyncSession, invite_id: UUID) -> bool:
     return found
 
 
+async def delete_expired(db: AsyncSession) -> int:
+    """Invites that expired unused. Used ones stay: they say who invited whom."""
+    deleted = await db.execute(
+        delete(Invite)
+        .where(Invite.used_at.is_(None), Invite.expires_at <= func.now())
+        .returning(Invite.id)
+    )
+    return len(deleted.all())
+
+
 async def is_open(db: AsyncSession, code: str) -> bool:
     """Whether an invite code can still be used. teimerr_system only."""
     found = await db.scalar(

@@ -77,3 +77,11 @@ async def find_code(db: AsyncSession, code: str, client_id: str) -> Authorizatio
 
 async def delete_code(db: AsyncSession, code_id: UUID) -> None:
     await db.execute(delete(OAuthCode).where(OAuthCode.id == code_id))
+
+
+async def delete_expired(db: AsyncSession) -> int:
+    """Codes nobody swapped in time. teimerr_system only; for housekeeping."""
+    deleted = await db.execute(
+        delete(OAuthCode).where(OAuthCode.expires_at <= func.now()).returning(OAuthCode.id)
+    )
+    return len(deleted.all())

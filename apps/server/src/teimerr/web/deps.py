@@ -7,6 +7,7 @@ from fastapi import Depends, Request
 from teimerr.db.database import Database
 from teimerr.services.keys import InstanceKeys
 from teimerr.settings import Settings
+from teimerr.web.live import LiveHub
 from teimerr.web.oauth.providers import LoginProviders
 from teimerr.web.oauth.server import TeimerrAuthorizationServer
 
@@ -38,8 +39,13 @@ def get_login_providers(request: Request) -> LoginProviders:
     return _state(request, "login_providers", LoginProviders)
 
 
+def get_live_hub(request: Request) -> LiveHub:
+    return _state(request, "live_hub", LiveHub)
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 DatabaseDep = Annotated[Database, Depends(get_database)]
 KeysDep = Annotated[InstanceKeys, Depends(get_keys)]
 OAuthServerDep = Annotated[TeimerrAuthorizationServer, Depends(get_oauth_server)]
 LoginProvidersDep = Annotated[LoginProviders, Depends(get_login_providers)]
+LiveHubDep = Annotated[LiveHub, Depends(get_live_hub)]

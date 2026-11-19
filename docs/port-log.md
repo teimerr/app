@@ -6,6 +6,8 @@ Status is one of: not started, in progress, done.
 
 | Feature | Phase | 007 source | Status | What changed |
 | --- | --- | --- | --- | --- |
+| Live updates | 0.5 | `events/bus.py`, `api/events.py` | done | Postgres NOTIFY on commit and one LISTEN connection per web process, instead of in-process queues; one stream per device session, closed when the session ends; `ready` and `heartbeat` events; IDs only. |
+| Background loops | 0.5 | `cron.py` | done | Procrastinate jobs in a worker process instead of asyncio loops in the web process; periodic per-user work through the fan-out, with per-user locks and coalescing. No pause switch (`state.auto_poll_enabled`). The loops themselves are ported with their features in Phases 1 and 2. |
 | Task close, dismiss, reopen | 1.1 | `services/task/close.py` | not started | Status lives on the task, not on its latest input; closed tasks are kept instead of deleted. |
 | Recurrence | 1.1 | `services/task/recur.py`, `tests/test_recurrence.py` | not started | Repeat rules stored as RRULE strings (python-dateutil). |
 | Correction feedback | 1.1 | `task_overrides` | not started | Becomes `task_feedback`, written whenever a user changes a field the agent set. |

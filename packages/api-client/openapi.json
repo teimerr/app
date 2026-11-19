@@ -20,6 +20,33 @@
         "title": "AppErrorReporting",
         "type": "object"
       },
+      "Changed": {
+        "description": "Something of the user's changed: refetch what shows it.",
+        "properties": {
+          "id": {
+            "description": "Which one; fetch it again, or drop it if it is gone",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "resource": {
+            "$ref": "#/components/schemas/Resource",
+            "description": "What kind of thing changed"
+          },
+          "type": {
+            "const": "changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "resource",
+          "id"
+        ],
+        "title": "Changed",
+        "type": "object"
+      },
       "Client": {
         "enum": [
           "ios",
@@ -123,6 +150,21 @@
           "status"
         ],
         "title": "Health",
+        "type": "object"
+      },
+      "Heartbeat": {
+        "description": "Sent every 25 s while nothing else is. A minute without any event: reconnect.",
+        "properties": {
+          "type": {
+            "const": "heartbeat",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "Heartbeat",
         "type": "object"
       },
       "Invite": {
@@ -371,6 +413,28 @@
         "title": "Problem",
         "type": "object"
       },
+      "Ready": {
+        "description": "The stream is open. Refetch what is on screen now; from here on, `changed` says what.",
+        "properties": {
+          "type": {
+            "const": "ready",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "Ready",
+        "type": "object"
+      },
+      "Resource": {
+        "enum": [
+          "task",
+          "session"
+        ],
+        "type": "string"
+      },
       "ServerInfo": {
         "properties": {
           "api_versions": {
@@ -618,6 +682,84 @@
         "summary": "Revoke Invite",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "description": "Server-sent events, each a JSON object in `data`, until the session ends.\n\nThe first event is `ready`; refetch then, and after every reconnect,\nbecause changes made while disconnected are not sent again. The server\ncloses the stream when the session is revoked or expires (reconnecting\nthen gets a 401), and when it restarts or loses its database connection\n(reconnect with backoff; a 503 means try again shortly).",
+        "operationId": "events_api_v1_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "properties": {
+                    "data": {
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "discriminator": {
+                          "mapping": {
+                            "changed": "#/components/schemas/Changed",
+                            "heartbeat": "#/components/schemas/Heartbeat",
+                            "ready": "#/components/schemas/Ready"
+                          },
+                          "propertyName": "type"
+                        },
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/Ready"
+                          },
+                          {
+                            "$ref": "#/components/schemas/Changed"
+                          },
+                          {
+                            "$ref": "#/components/schemas/Heartbeat"
+                          }
+                        ],
+                        "title": "Streamitem Events Api V1 Events Get"
+                      },
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem Details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Events",
+        "tags": [
+          "live updates"
         ]
       }
     },
