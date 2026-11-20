@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from support import make_settings
+from teimerr import SERVER_VERSION
 from teimerr.web.app import create_app
 
 
@@ -11,7 +12,7 @@ def test_server_info_describes_the_server(client: TestClient) -> None:
 
     assert response.status_code == 200
     assert response.json() == {
-        "version": "0.0.0",
+        "version": SERVER_VERSION,
         "api_versions": ["v1"],
         "features": [],
         "min_app_version": "0.0.0",
