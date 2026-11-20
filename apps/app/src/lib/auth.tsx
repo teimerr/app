@@ -1,18 +1,16 @@
-import { useIsRestoring, useQueryClient } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 
 import { isReturningFromSignIn, leaveFor } from './browser';
 import { deviceName } from './device-name';
-import { stopReportingErrors } from './error-reporting';
 import { OAuthError } from './errors';
 import { authorizationRequest, discovery, exchangeCode, type SignInRequest } from './oauth';
 import { savePendingSignIn, takePendingSignIn, type PendingSignIn } from './pending-sign-in';
-import { clearCache } from './query';
+import { createQueryClient, removeLegacyCache, removeSessionCache } from './query';
 import { webServer } from './server-info';
-import { Session } from './session';
-import { registerTaskMutations } from './tasks';
-import { clearSession, loadSession } from './token-store';
+import { exchangeSession, Session } from './session';
+import { loadSession, matchesSession, newSessionId, saveSession } from './token-store';
 
 export type AuthState =
   | { status: 'loading' }
@@ -62,33 +60,24 @@ export function useSession(): Session | null {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const queryClient = useQueryClient();
+  const [anonymousQueries] = useState(createQueryClient);
   const [state, setState] = useState<AuthState>({ status: 'loading' });
   const current = useRef<Session | null>(null);
 
-  // The session ended on the server: signed out elsewhere, expired, or the account deleted.
-  const ended = (session: Session) => {
+  const ended = (session: Session, remote: boolean) => {
     if (current.current !== session) return;
     current.current = null;
-    stopReportingErrors();
-    void clearCache();
-    setState({ status: 'signed-out', notice: 'You were signed out.' });
+    setState(remote ? { status: 'signed-out', notice: 'You were signed out.' } : { status: 'signed-out' });
   };
 
   const begin = (session: Session) => {
-    const previous = current.current;
     current.current = session;
-    previous?.end();
-    registerTaskMutations(queryClient, session.api);
     setState({ status: 'signed-in', session });
   };
 
-  // Changes made offline in an earlier run wait in the cache. They resume once
-  // the cache is read back and a session has said how to send them.
-  const restoring = useIsRestoring();
   useEffect(() => {
-    if (!restoring && state.status === 'signed-in') void queryClient.resumePausedMutations();
-  }, [restoring, state, queryClient]);
+    if (state.status === 'signed-in') void state.session.queryClient.resumePausedMutations();
+  }, [state]);
 
   const signedOutUnlessStarted = () => {
     setState((now) => (now.status === 'loading' ? { status: 'signed-out' } : now));
@@ -97,39 +86,56 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     const restore = async () => {
+      removeLegacyCache();
       // On the web, /auth is finishing a sign-in; it starts the session itself.
       if (isReturningFromSignIn()) return;
       const stored = await loadSession();
       if (cancelled) return;
-      if (stored === null || (Platform.OS === 'web' && stored.server !== webServer())) {
+      if (
+        stored === null ||
+        (Platform.OS === 'web' && (stored.server !== webServer() || !matchesSession(stored.id)))
+      ) {
         signedOutUnlessStarted();
         return;
       }
       // Tokens refresh when first needed, so an offline start shows the cache.
       // A refused refresh then signs the app out (`ended`).
-      const session: Session = new Session(stored.server, stored.refreshToken, () => ended(session));
-      begin(session);
+      begin(new Session(stored, ended));
     };
     restore().catch(() => {
       // Secure storage can fail to read, such as after Android restores a
       // backup without its keys. Start signed out rather than wait forever.
-      void clearSession().catch(() => undefined);
       if (!cancelled) signedOutUnlessStarted();
     });
     return () => {
       cancelled = true;
     };
-    // Runs once, when the app starts.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const startSession = async (server: string, code: string, codeVerifier: string) => {
-    const tokens = await exchangeCode(server, { code, codeVerifier, deviceName: deviceName() });
-    // Another account's cache must not show, nor its paused changes go out.
-    await clearCache();
-    const session: Session = await Session.start(server, tokens, () => ended(session));
-    begin(session);
-  };
+  const startSession = (server: string, code: string, codeVerifier: string) =>
+    exchangeSession(async () => {
+      const previous = await loadSession();
+      const tokens = await exchangeCode(server, { code, codeVerifier, deviceName: deviceName() });
+      const id = newSessionId(tokens.accessToken);
+      if (id === null) {
+        throw new OAuthError('invalid_response', 'The server sent no session ID.');
+      }
+
+      const replaced = current.current;
+      replaced?.close();
+      const stored = { id, server, refreshToken: tokens.refreshToken };
+      try {
+        await saveSession(stored);
+      } catch (error) {
+        if (replaced !== null) ended(replaced, true);
+        throw error;
+      }
+      if (previous !== null && previous.id !== id) removeSessionCache(previous.id);
+
+      const session = new Session(stored, ended);
+      session.useTokens(tokens);
+      begin(session);
+    });
 
   const signIn: Auth['signIn'] = async (request, from = 'sign-in') => {
     const authRequest = authorizationRequest(request);
@@ -169,22 +175,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           'sign-in',
         );
       }
-      const error = params['error'];
-      if (error !== undefined) {
-        throw new WebSignInError(error, params['error_description'], pending.from, pending.invite);
-      }
       const server = webServer();
-      checkIssuer(params['iss'], server);
-      const code = params['code'];
-      if (code === undefined) {
-        throw new WebSignInError(
-          'invalid_response',
-          'The server sent no sign-in code.',
-          pending.from,
-          pending.invite,
-        );
-      }
       try {
+        checkIssuer(params['iss'], server);
+        const error = params['error'];
+        if (error !== undefined) throw new OAuthError(error, params['error_description']);
+        const code = params['code'];
+        if (code === undefined) {
+          throw new OAuthError('invalid_response', 'The server sent no sign-in code.');
+        }
         await startSession(server, code, pending.codeVerifier);
       } catch (cause) {
         if (cause instanceof OAuthError) {
@@ -199,21 +198,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
-    const session = current.current;
-    if (session === null) return;
-    current.current = null;
-    stopReportingErrors();
-    setState({ status: 'signed-out' });
-    await clearCache();
-    await session.signOut();
+    await current.current?.signOut();
   };
 
-  return <AuthContext value={{ state, signIn, finishWebSignIn, signOut }}>{children}</AuthContext>;
+  const queryClient = state.status === 'signed-in' ? state.session.queryClient : anonymousQueries;
+  return (
+    <AuthContext value={{ state, signIn, finishWebSignIn, signOut }}>
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    </AuthContext>
+  );
 }
 
-/** RFC 9207: the code must come from the server the app asked, not one posing as it. */
+/** RFC 9207: the callback must identify the selected server before code exchange. */
 function checkIssuer(issuer: string | undefined, server: string): void {
-  if (issuer !== undefined && issuer !== server) {
-    throw new OAuthError('invalid_response', 'The sign-in came back from a different server.');
+  if (issuer !== server) {
+    throw new OAuthError('invalid_response', 'The sign-in came back without the expected server address.');
   }
 }

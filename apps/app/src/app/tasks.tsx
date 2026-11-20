@@ -23,7 +23,7 @@ const TITLE_LENGTH = 500;
 export default function Tasks() {
   const session = useSession();
   if (session === null) return <Redirect href="/" />;
-  return <TaskList api={session.api} />;
+  return <TaskList key={session.id} api={session.api} />;
 }
 
 function TaskList({ api }: { api: ApiClient }) {

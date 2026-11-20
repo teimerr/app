@@ -46,7 +46,7 @@ import { shareLink } from '@/lib/share';
 export default function Account() {
   const session = useSession();
   if (session === null) return <Redirect href="/" />;
-  return <AccountScreen api={session.api} server={session.server} />;
+  return <AccountScreen key={session.id} api={session.api} server={session.server} />;
 }
 
 function AccountScreen({ api, server }: { api: ApiClient; server: string }) {

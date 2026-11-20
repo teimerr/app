@@ -1,20 +1,19 @@
 import '../global.css';
 
 import { PortalHost } from '@rn-primitives/portal';
-import { defaultShouldDehydrateQuery, useQuery } from '@tanstack/react-query';
-import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
+import { useQuery } from '@tanstack/react-query';
 import { Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 
 import { AuthProvider, useSession } from '@/lib/auth';
-import { reportErrorsFor, withErrorBoundary } from '@/lib/error-reporting';
+import { reportErrorsFor, stopReportingErrors, withErrorBoundary } from '@/lib/error-reporting';
 import { KEYS } from '@/lib/keys';
 import { useLiveUpdates } from '@/lib/live';
 import { watchConnectivity } from '@/lib/online';
 import { registerForPush } from '@/lib/push';
-import { PERSIST_MAX_AGE_MS, persister, queryClient, shouldKeepMutation } from '@/lib/query';
+import type { Session } from '@/lib/session';
 import { useServerCheck } from '@/lib/server-info';
 import { NAV_THEME, useColors } from '@/lib/theme';
 
@@ -24,27 +23,14 @@ function RootLayout() {
   useEffect(() => watchConnectivity(), []);
   return (
     <ThemeProvider value={NAV_THEME[scheme]}>
-      <PersistQueryClientProvider
-        client={queryClient}
-        persistOptions={{
-          persister,
-          maxAge: PERSIST_MAX_AGE_MS,
-          dehydrateOptions: {
-            shouldDehydrateQuery: (query) =>
-              query.meta?.['persist'] !== false && defaultShouldDehydrateQuery(query),
-            shouldDehydrateMutation: shouldKeepMutation,
-          },
-        }}
-      >
-        <AuthProvider>
-          <SignedInWork />
-          <StatusBar style="auto" />
-          <Stack
-            screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}
-          />
-          <PortalHost />
-        </AuthProvider>
-      </PersistQueryClientProvider>
+      <AuthProvider>
+        <SignedInWork />
+        <StatusBar style="auto" />
+        <Stack
+          screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}
+        />
+        <PortalHost />
+      </AuthProvider>
     </ThemeProvider>
   );
 }
@@ -52,19 +38,27 @@ function RootLayout() {
 /** What runs while someone is signed in: live updates, push, crash reports. */
 function SignedInWork() {
   const session = useSession();
+  return session === null ? null : <SessionWork key={session.id} session={session} />;
+}
+
+function SessionWork({ session }: { session: Session }) {
   useLiveUpdates(session);
   // Registers this device for notifications on every start: tokens can change.
   useQuery({
     queryKey: KEYS.pushStatus,
-    queryFn: () => (session === null ? 'unavailable' : registerForPush(session.api)),
-    enabled: session !== null,
+    queryFn: () => registerForPush(session.api),
     staleTime: Infinity,
     meta: { persist: false },
   });
-  const check = useServerCheck(session?.server ?? null);
+  const check = useServerCheck(session.server);
+  const reporting = check.data?.ok === true ? check.data.info.app_error_reporting : null;
+  const dsn = reporting?.sentry_dsn;
+  const environment = reporting?.environment;
   useEffect(() => {
-    if (check.data?.ok === true) reportErrorsFor(check.data.info);
-  }, [check.data]);
+    if (dsn === undefined) return undefined;
+    reportErrorsFor(dsn, environment);
+    return stopReportingErrors;
+  }, [dsn, environment]);
   return null;
 }
 

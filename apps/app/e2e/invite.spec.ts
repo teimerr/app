@@ -20,16 +20,13 @@ test('an invite link lets one new person create an account', async ({ page, brow
   await other.close();
 });
 
-test('the invite offers to open in the phone app', async ({ page }) => {
+test('the invite stays in the browser', async ({ page }) => {
   const { code } = await newInvite(page.request);
 
   await page.goto(`/invite?code=${code}`);
 
-  const link = page.getByRole('link', { name: 'Open this invite in the app' });
-  await expect(link).toHaveAttribute(
-    'href',
-    `teimerr://invite?server=${encodeURIComponent('http://localhost:8082')}&code=${encodeURIComponent(code)}`,
-  );
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  await expect(page.locator('a[href^="teimerr:"]')).toHaveCount(0);
 });
 
 test('an invite link without its code says so', async ({ page }) => {
