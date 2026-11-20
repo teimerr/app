@@ -26,6 +26,7 @@ pnpm lint && pnpm typecheck && pnpm test
 pnpm e2e:coverage && pnpm e2e      # Playwright: the exported web build against a real server
 pnpm api:generate                  # after any API change; commit the result
 pnpm theme:sync                    # after changing packages/core/src/theme.json
+docker build -t ghcr.io/teimerr/teimerr:dev . && scripts/compose-smoke-test.sh dev   # after changing the Dockerfile or deploy/compose
 ```
 
 Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr` and `export SECRET_KEY=$(openssl rand -base64 32)`, then `uv run teimerr migrate`, `LOG_FORMAT=console uv run teimerr web` and, for background jobs, `LOG_FORMAT=console uv run teimerr worker`. With `WEB_APP_DIR=apps/app/dist` (after `pnpm --filter @teimerr/app web:export`) it serves the web app too; the log prints a setup code for its `/setup` screen. [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run, and so does the e2e server (`apps/server/tests/e2e_server.py`), which Playwright starts.
@@ -38,7 +39,8 @@ Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:
 | `apps/app/` | Expo app. Screens in `src/app/` (Expo Router); components in `src/components/`, those from React Native Reusables in `src/components/ui/` (ours to edit, decision 0028); sessions, data and live updates in `src/lib/`; Playwright specs in `e2e/`. |
 | `packages/core/` | Pure TypeScript shared by the app: time, formatting, server address. |
 | `packages/api-client/` | Generated from the server's OpenAPI spec. Never edit by hand. |
-| `deploy/compose/` | Self-host Docker Compose. |
+| `Dockerfile` | The one server image, web app included (decision 0031). |
+| `deploy/compose/` | Self-host Docker Compose with Caddy; its README is the self-hosting guide. |
 | `evals/` | Eval runner and synthetic fixtures. |
 
 Inside `teimerr`, each part imports only the parts below it: `settings`, then `observability` and `db`, then `jobs`, then `services`, then `web` and `worker`, then `cli`. Only `web` imports FastAPI or Starlette, so the logic that the API and the jobs share stays free of HTTP. Only `web.oauth` imports authlib (decision 0019), and only `jobs` imports Procrastinate (decision 0023). A new top-level package needs an entry in `MAY_IMPORT` first (decision 0018). [test_layering] Helpers that tests import live in `tests/support.py`, and fixtures live in `conftest.py`.
@@ -58,6 +60,7 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 - Postgres: JSONB never JSON, `timestamptz`, text never `varchar`, state columns are text with a CHECK constraint, keys from `uuidv7()`. [test_schema; ruff TID251 for `JSON` and `Enum`]
 - Rows come back whole from a write: models keep `Base`'s `eager_defaults`, and nullable columns are declared with `_nullable()`. Sessions close with their block, so a value left to load later can't be read. ORM attributes take Python values, never SQL expressions (`expires_at=datetime.now(UTC) + …`, not `func.now() + …`); use `update().values()` for SQL-side values. [test_models; the session refuses to flush a SQL expression]
 - Migrations are hand-written SQL in `apps/server/src/teimerr/db/migrations/versions/`; start one with `uv run alembic -c apps/server/alembic.ini revision --rev-id 0002 -m "…"`. A table's row-level security and grants go into the migration that creates it. Change `teimerr.db.models` with it. [test_migrations: models match, every revision downgrades]
+- A migration works with the previous release's code, which keeps serving while it runs (decision 0034). Split a change the old code can't live with across releases: add the new column or table first, remove the old one in a later release.
 - Routers stay thin. Logic lives in services that the API and the jobs both call.
 - App-facing endpoints live under `/api/v1`. Outside it are only `GET /api/server-info`, which tells an app what a server supports, the health checks `/healthz` and `/readyz`, which deployments depend on, and, left out of the OpenAPI spec, the OAuth endpoints under `/oauth/` (decision 0019). The API only grows: old apps meet new servers and new apps meet old self-hosted servers. [test_api_contract, including the list of routes outside the spec; CI: oasdiff breaking-change check, generated client up to date]
 - Every error response of the API is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.web.errors.ApiError`, never `HTTPException`. The OAuth endpoints answer with OAuth errors (RFC 6749 §5.2), redirected to the app where they can be. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]

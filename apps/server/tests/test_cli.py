@@ -25,7 +25,9 @@ from support import (
     sign_in_directly,
     with_database,
 )
+from teimerr import SERVER_VERSION
 from teimerr.db.database import Database
+from teimerr.web.routes.server_info import MIN_APP_VERSION
 
 STARTUP_TIMEOUT_SECONDS = 20
 
@@ -141,6 +143,38 @@ def test_migrate_brings_a_fresh_database_up_to_date(database_url: str) -> None:
     assert (first_code, second_code) == (0, 0)
     assert any(event.startswith("Running upgrade") for event in first_events), first_events
     assert not any(event.startswith("Running upgrade") for event in second_events)
+
+
+@pytest.mark.db
+def test_migrate_explains_a_database_migrated_by_newer_code(database_url: str) -> None:
+    """Going back to an older release stops at `migrate` (decision 0034), with a way out."""
+    url = create_database(database_url)
+    try:
+        assert _migrate(url)[0] == 0
+        with psycopg.connect(url, autocommit=True) as connection:
+            connection.execute("UPDATE alembic_version SET version_num = '9999'")
+        process = _run_teimerr("migrate", env={**os.environ, "DATABASE_URL": url})
+        _, stderr = process.communicate(timeout=60)
+    finally:
+        drop_database(database_url, url)
+
+    assert process.returncode == 4
+    assert "Traceback" not in stderr
+    errors = [line for line in map(json.loads, stderr.splitlines()) if line["level"] == "error"]
+    assert [(line["event"], line["revision"]) for line in errors] == [
+        ("database_revision_unknown", "9999")
+    ]
+    assert "restore a backup" in errors[0]["hint"]
+
+
+def test_version_names_the_api_and_the_oldest_app_without_settings() -> None:
+    process = _run_teimerr("--version", env={"PATH": os.environ["PATH"]})
+    stdout, _ = process.communicate(timeout=30)
+
+    assert process.returncode == 0
+    assert (
+        stdout == f"Teimerr server {SERVER_VERSION}: API v1, for apps {MIN_APP_VERSION} and newer\n"
+    )
 
 
 def test_web_explains_missing_settings_without_a_traceback() -> None:

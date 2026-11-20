@@ -1,0 +1,11 @@
+# HTTPS for $DOMAIN, with a certificate Caddy gets from Let's Encrypt and
+# renews by itself. Everything goes to the server, which also serves the web app.
+{$DOMAIN} {
+	# Not the event stream: the apps must get each event as it is written.
+	@compressible not path /api/v1/events
+	encode @compressible zstd gzip
+
+	# Caddy passes text/event-stream on without buffering, so the event
+	# stream needs no setting of its own.
+	reverse_proxy web:8000
+}
