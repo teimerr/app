@@ -16,6 +16,24 @@ updates:
       python:
         patterns: ["*"]
 
+  # The image's base images (pinned by digest) and the images in the
+  # Compose files: security fixes reach self-hosters through a release.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      docker:
+        patterns: ["*"]
+
+  - package-ecosystem: docker-compose
+    directories: ["/", "/deploy/compose"]
+    schedule:
+      interval: weekly
+    groups:
+      compose:
+        patterns: ["*"]
+
 # npm is left out on purpose: Expo pins React Native and its native modules
 # per SDK, so JavaScript dependencies move with `expo install --fix` during an
 # SDK upgrade, not one package at a time.

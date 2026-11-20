@@ -1,0 +1,79 @@
+name: Release
+
+# A tag v<version> on main publishes ghcr.io/teimerr/teimerr:<version> and
+# the GitHub release. docs/releases/README.md describes the steps before it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # the GitHub release
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The release PR is complete and merged
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("apps/server/pyproject.toml", "rb"))["project"]["version"])')
+          [ "$TAG" = "v$version" ] ||
+            fail "The tag $TAG doesn't match version $version in apps/server/pyproject.toml."
+          [ -f "docs/releases/$version.md" ] ||
+            fail "docs/releases/$version.md, the release notes, is missing."
+          compose_version=$(sed -n 's/^TEIMERR_VERSION=//p' deploy/compose/.env.example)
+          [ "$compose_version" = "$version" ] ||
+            fail "deploy/compose/.env.example names $compose_version; set TEIMERR_VERSION=$version."
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            fail "$TAG isn't on main, so CI hasn't passed for it there."
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:$version" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.version.outputs.image }}
+          cache-from: type=gha,scope=image
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          IMAGE: ${{ steps.version.outputs.image }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The first line comes from the published image, so it can't
+          # disagree with what the server reports.
+          {
+            docker run --rm "$IMAGE" teimerr --version
+            echo
+            echo "Image: \`$IMAGE\`"
+            echo
+            cat "docs/releases/$VERSION.md"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag --title "Teimerr $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

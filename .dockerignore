@@ -1,0 +1,41 @@
+# An allowlist: the build sees only what the image is built from, so a file
+# that appears locally (an .env, a key, a build) can't reach an image.
+*
+
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!apps/app/
+!packages/
+
+!pyproject.toml
+!uv.lock
+!apps/server/pyproject.toml
+!apps/server/src/
+
+# Inside those: installs, builds, caches, test output and secrets. The
+# secrets match .gitignore's.
+**/node_modules
+**/dist
+**/web-build
+**/.expo
+**/__pycache__
+**/*.tsbuildinfo
+**/.DS_Store
+apps/app/e2e
+apps/app/playwright-report
+apps/app/test-results
+apps/app/blob-report
+apps/app/ios
+apps/app/android
+**/.env
+**/.env.*
+**/*.pem
+**/*.p8
+**/*.p12
+**/*.key
+**/*.jks
+**/*.mobileprovision
+**/google-services.json
+**/GoogleService-Info.plist

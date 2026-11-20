@@ -2,6 +2,8 @@
 
 The server reads its settings from environment variables when it starts. They describe the instance only: per-user preferences live in the database. Login providers (Google, OIDC) aren't environment settings either: an admin enters them on the server's setup page (decision 0015).
 
+To run your own server, follow [deploy/compose/README.md](../deploy/compose/README.md): its Compose stack fills in most of these from a short `.env`.
+
 An empty value counts as unset, so `SENTRY_DSN=` in an `.env` file switches error tracking off. Invalid settings stop the server at start with a message naming each one.
 
 | Variable | Default | What it does |
@@ -11,7 +13,7 @@ An empty value counts as unset, so `SENTRY_DSN=` in an `.env` file switches erro
 | `BASE_URL` | `http://localhost:8000` | The address people and apps reach this server at, such as `https://teimerr.example`: scheme and host, no path. Login redirects, the setup page and tokens name it, so it must match what the browser shows. Plain `http://` works only for `localhost`. |
 | `SIGNUP_MODE` | `invite` | `invite`: after the first admin, a new person needs an invite link from an admin. `open`: anyone who can sign in with the login provider gets an account. |
 | `WEB_APP_DIR` | unset | The web app's build, the `dist` folder `pnpm --filter @teimerr/app web:export` writes. The server serves it at `/`, so the web app shares the server's origin, which its sign-in needs (its redirect URI is `BASE_URL/auth`). Unset: the server serves the API only. The container image sets it. |
-| `TRUSTED_PROXIES` | `127.0.0.1` | The reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` the server believes, as comma-separated addresses or networks, or `*` for any. Rate limits count by the client address, so set it to your proxy: in Docker Compose, the network Caddy is on (for example `172.16.0.0/12`). |
+| `TRUSTED_PROXIES` | `127.0.0.1` | The reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` the server believes, as comma-separated addresses or networks, or `*` for any. Rate limits count by the client address, so set it to your proxy. The Compose stack in `deploy/compose` sets it to its network's subnet, where Caddy is. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, in any case. Health checks are logged at `DEBUG`. |
 | `LOG_FORMAT` | `json` | `json` writes one JSON object per line to stderr. `console` is easier to read during development. |
 | `SENTRY_DSN` | unset | Sends the server's unhandled exceptions to Sentry, or to a service that accepts Sentry's SDK, such as GlitchTip. See "Error reports" below. |
@@ -29,9 +31,13 @@ LOG_FORMAT=console uv run teimerr web
 LOG_FORMAT=console uv run teimerr worker   # in a second terminal
 ```
 
-`teimerr migrate` brings the database schema up to date. Run it after every upgrade, before `web` and `worker` start; running it again changes nothing. `teimerr web` listens on `127.0.0.1:8000`. Inside a container, pass `--host 0.0.0.0`.
+`teimerr migrate` brings the database schema up to date. Run it after every upgrade, before `web` and `worker` start; running it again changes nothing. `teimerr web` listens on `127.0.0.1:8000`. Inside a container, pass `--host 0.0.0.0`. If `migrate` finds a database that a newer release migrated, it stops with `database_from_newer_release` and exit code 4: going back to an older release isn't supported (decision 0034).
 
 `teimerr worker` runs the background jobs: periodic work for each user, and hourly housekeeping. Run one or more next to `web`, with the same settings. It stops on `SIGTERM`, giving running jobs 8 seconds to finish; one that doesn't is aborted, and a job left behind by a worker that was killed is put back in the queue within a minute.
+
+`teimerr --version` prints the server's version, the API versions it serves and the oldest app it works with.
+
+The container image `ghcr.io/teimerr/teimerr` runs the same commands: `teimerr web --host 0.0.0.0` by default, `teimerr worker` and `teimerr migrate` when named. It sets `WEB_APP_DIR` to the web app built into it. Releases have tags like `1.2.0`; every commit on main is `sha-<7 characters>`, and the newest is `edge` ([docs/releases/README.md](releases/README.md)).
 
 ## Database
 

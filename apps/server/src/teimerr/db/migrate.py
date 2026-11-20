@@ -6,9 +6,23 @@ in the package (`teimerr/db/migrations/versions/`), so the image carries them.
 
 from alembic import command
 from alembic.config import Config
+from alembic.script.revision import ResolutionError
+from alembic.util import CommandError
 from sqlalchemy.engine import URL
 
 SCRIPT_LOCATION = "teimerr.db:migrations"
+
+
+class DatabaseFromNewerReleaseError(Exception):
+    """The database is at a revision this release doesn't have (decision 0034).
+
+    A newer release migrated it, and going back to an older one isn't
+    supported: its code may not work with the newer schema.
+    """
+
+    def __init__(self, revision: str) -> None:
+        super().__init__(f"the database is at revision {revision}, which this release doesn't know")
+        self.revision = revision
 
 
 def alembic_config(database_url: URL) -> Config:
@@ -20,7 +34,13 @@ def alembic_config(database_url: URL) -> Config:
 
 
 def upgrade(database_url: URL, revision: str = "head") -> None:
-    command.upgrade(alembic_config(database_url), revision)
+    try:
+        command.upgrade(alembic_config(database_url), revision)
+    except CommandError as error:
+        # Alembic can't place the database's revision among this release's.
+        if isinstance(error.__cause__, ResolutionError) and error.__cause__.argument != revision:
+            raise DatabaseFromNewerReleaseError(error.__cause__.argument) from error
+        raise
 
 
 def downgrade(database_url: URL, revision: str) -> None:

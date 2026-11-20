@@ -1,0 +1,110 @@
+# Teimerr, self-hosted: Postgres, a one-shot migration, the web and worker
+# processes, and Caddy for HTTPS. README.md next to this file explains
+# setup, upgrades and backups; .env.example lists what to fill in.
+name: teimerr
+
+# The Compose network's subnet. The server believes X-Forwarded-For only from
+# here, where Caddy is. Change it if it collides with a network on the host.
+x-subnet: &subnet 10.213.0.0/24
+
+x-logging: &logging
+  # Rotated, unlike Docker's default json-file driver.
+  driver: local
+
+x-server: &server
+  image: ghcr.io/teimerr/teimerr:${TEIMERR_VERSION:?set TEIMERR_VERSION in .env}
+  restart: unless-stopped
+  logging: *logging
+  # docs/configuration.md describes each setting. An empty one counts as unset.
+  environment:
+    DATABASE_URL: postgresql://teimerr:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/teimerr
+    SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+    BASE_URL: https://${DOMAIN:?set DOMAIN in .env}
+    SIGNUP_MODE: ${SIGNUP_MODE:-invite}
+    TRUSTED_PROXIES: *subnet
+    SENTRY_DSN: ${SENTRY_DSN:-}
+    SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
+    APP_SENTRY_DSN: ${APP_SENTRY_DSN:-}
+    LOG_LEVEL: ${LOG_LEVEL:-}
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg18
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: teimerr
+      # Read only when the database is first created.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: teimerr
+    volumes:
+      - db:/var/lib/postgresql
+    # Docker's default 64 MB of shared memory is too little for parallel queries.
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teimerr -d teimerr"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Brings the schema up to date, then exits. web and worker start only after
+  # it succeeded, so an upgrade migrates first (decision 0034).
+  migrate:
+    <<: *server
+    command: ["teimerr", "migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *server
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as r; r.urlopen('http://127.0.0.1:8000/readyz', timeout=3)
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  worker:
+    <<: *server
+    command: ["teimerr", "worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: *subnet
+
+volumes:
+  db:
+  # Caddy's certificates and keys.
+  caddy_data:
+  caddy_config:
