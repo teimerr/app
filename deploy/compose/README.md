@@ -12,11 +12,11 @@ For local development, use `compose.yaml` in the repository root instead, which 
 
 ## Install
 
-Take the three files from the release you run. Until the first release, that's `main`; after it, a tag such as `v1.2.0`, both here and in `TEIMERR_VERSION`.
+Take the three files from the release you run: its tag goes into `ref` below, and the `.env.example` of a release already names its version in `TEIMERR_VERSION`. The newest release is on the [releases page](https://github.com/teimerr/app/releases).
 
 ```sh
 mkdir teimerr && cd teimerr
-ref=main
+ref=v0.1.0
 base=https://raw.githubusercontent.com/teimerr/app/$ref/deploy/compose
 curl -fsSL -O "$base/compose.yaml" -O "$base/Caddyfile"
 curl -fsSL -o .env "$base/.env.example"
