@@ -54,7 +54,8 @@ COPY apps/server/src apps/server/src
 ARG GIT_SHA=""
 RUN if [ -n "$GIT_SHA" ]; then \
       case "$GIT_SHA" in \
-        *[!0-9a-f]* | "") echo "GIT_SHA must be lowercase hex, got '$GIT_SHA'" >&2; exit 1 ;; \
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; \
+        *) echo "GIT_SHA must be 7 lowercase hex characters, got '$GIT_SHA'" >&2; exit 1 ;; \
       esac; \
       version="$(uv version --package teimerr-server --short)+g${GIT_SHA}"; \
       uv version --package teimerr-server --frozen "$version"; \
@@ -78,6 +79,6 @@ EXPOSE 8000
 # Kamal checks `service` on images it didn't build (decision 0032).
 LABEL service=teimerr \
       org.opencontainers.image.title=Teimerr \
-      org.opencontainers.image.source=https://github.com/teimerr/teimerr \
+      org.opencontainers.image.source=https://github.com/teimerr/app \
       org.opencontainers.image.licenses=AGPL-3.0-only
 CMD ["teimerr", "web", "--host", "0.0.0.0"]

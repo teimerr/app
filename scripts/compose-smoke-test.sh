@@ -2,18 +2,19 @@
 # Starts the self-host stack (deploy/compose) as a new instance and checks
 # that it comes up ready for /setup, as a self-hoster would find it.
 #
-#   scripts/compose-smoke-test.sh <tag> [<version>]
+#   scripts/compose-smoke-test.sh <tag> [<git sha>]
 #
-# <tag> names a local image ghcr.io/teimerr/teimerr:<tag>, and <version> is
-# the version its server-info must report: by default the one in
-# apps/server/pyproject.toml, as an image built without GIT_SHA reports it.
-# CI runs this on every pull request (decision 0032). It needs Docker with
-# Compose, curl, jq, python3, and ports 80 and 443.
+# <tag> names a local image ghcr.io/teimerr/teimerr:<tag>. Its server-info
+# must report the version in apps/server/pyproject.toml, followed by
+# +g<git sha> when the image was built with that GIT_SHA. CI runs this on
+# every pull request and before a release (decision 0032). It needs Docker
+# with Compose, curl, jq, python3, and ports 80 and 443 and the subnet in
+# compose.yaml to itself, so no other Teimerr stack can run alongside it.
 set -euo pipefail
 
-tag=${1:?usage: $0 <tag> [<version>]}
+tag=${1:?usage: $0 <tag> [<git sha>]}
 root=$(cd "$(dirname "$0")/.." && pwd)
-expected_version=${2:-$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["project"]["version"])' "$root/apps/server/pyproject.toml")}
+expected_version=$("$root/scripts/server-version.sh")${2:++g$2}
 work=$(mktemp -d)
 
 cat > "$work/.env" <<EOF

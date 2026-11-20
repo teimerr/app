@@ -13,15 +13,15 @@ from sqlalchemy.engine import URL
 SCRIPT_LOCATION = "teimerr.db:migrations"
 
 
-class DatabaseFromNewerReleaseError(Exception):
-    """The database is at a revision this release doesn't have (decision 0034).
+class UnknownRevisionError(Exception):
+    """The database is at a revision this code doesn't have (decision 0034).
 
-    A newer release migrated it, and going back to an older one isn't
-    supported: its code may not work with the newer schema.
+    A newer release migrated it, or a branch with a migration this code lacks.
+    Going back to older code isn't supported: it may not work with the schema.
     """
 
     def __init__(self, revision: str) -> None:
-        super().__init__(f"the database is at revision {revision}, which this release doesn't know")
+        super().__init__(f"the database is at revision {revision}, which this code doesn't have")
         self.revision = revision
 
 
@@ -37,9 +37,9 @@ def upgrade(database_url: URL, revision: str = "head") -> None:
     try:
         command.upgrade(alembic_config(database_url), revision)
     except CommandError as error:
-        # Alembic can't place the database's revision among this release's.
+        # Alembic can't place the database's revision among this code's.
         if isinstance(error.__cause__, ResolutionError) and error.__cause__.argument != revision:
-            raise DatabaseFromNewerReleaseError(error.__cause__.argument) from error
+            raise UnknownRevisionError(error.__cause__.argument) from error
         raise
 
 

@@ -31,7 +31,7 @@ LOG_FORMAT=console uv run teimerr web
 LOG_FORMAT=console uv run teimerr worker   # in a second terminal
 ```
 
-`teimerr migrate` brings the database schema up to date. Run it after every upgrade, before `web` and `worker` start; running it again changes nothing. `teimerr web` listens on `127.0.0.1:8000`. Inside a container, pass `--host 0.0.0.0`. If `migrate` finds a database that a newer release migrated, it stops with `database_from_newer_release` and exit code 4: going back to an older release isn't supported (decision 0034).
+`teimerr migrate` brings the database schema up to date. Run it after every upgrade, before `web` and `worker` start; running it again changes nothing. `teimerr web` listens on `127.0.0.1:8000`. Inside a container, pass `--host 0.0.0.0`. If newer code migrated the database (a newer release, or a branch with a migration this one lacks), `migrate` stops with `database_revision_unknown` and exit code 4: going back isn't supported (decision 0034).
 
 `teimerr worker` runs the background jobs: periodic work for each user, and hourly housekeeping. Run one or more next to `web`, with the same settings. It stops on `SIGTERM`, giving running jobs 8 seconds to finish; one that doesn't is aborted, and a job left behind by a worker that was killed is put back in the queue within a minute.
 

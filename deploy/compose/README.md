@@ -17,7 +17,7 @@ Take the three files from the release you run. Until the first release, that's `
 ```sh
 mkdir teimerr && cd teimerr
 ref=main
-base=https://raw.githubusercontent.com/teimerr/teimerr/$ref/deploy/compose
+base=https://raw.githubusercontent.com/teimerr/app/$ref/deploy/compose
 curl -fsSL -O "$base/compose.yaml" -O "$base/Caddyfile"
 curl -fsSL -o .env "$base/.env.example"
 chmod 600 .env
@@ -57,7 +57,7 @@ On `TEIMERR_VERSION=edge`, the latest build of main, the same two commands updat
 
 ### Going back to an older release
 
-Not supported. Each release's migrations work with the code of the release before it, not with older code (decision 0034), so `migrate` refuses a database that a newer release migrated: its log names `database_from_newer_release`, and `web` and `worker` don't start. Go forward again, or restore a backup taken before the upgrade and run the release it came from.
+Not supported. Each release's migrations work with the code of the release before it, not with older code (decision 0034), so `migrate` refuses a database that a newer release migrated: its log names `database_revision_unknown`, and `web` and `worker` don't start. Go forward again, or restore a backup taken before the upgrade and run the release it came from.
 
 ## Locked out
 
@@ -98,5 +98,7 @@ The three roles belong to the Postgres server, not to the database, so a dump le
 Compose passes the server `DOMAIN` (as `BASE_URL`), `SECRET_KEY`, the database's address, `SIGNUP_MODE`, `SENTRY_DSN`, `APP_SENTRY_DSN`, and, if you add them to `.env`, `SENTRY_ENVIRONMENT` and `LOG_LEVEL`. [docs/configuration.md](../../docs/configuration.md) describes each one.
 
 `TRUSTED_PROXIES` is the Compose network's subnet, `10.213.0.0/24`, where Caddy is, so the server sees each client's own address, which its rate limits count by. If that subnet collides with a network on your server, change `x-subnet` at the top of `compose.yaml`.
+
+The Compose network has no IPv6, so Docker hands connections that reach your server over IPv6 to Caddy through its own proxy, from the network's gateway. Caddy then can't see those clients' addresses, and they share one rate limit, which phones on IPv6 mobile networks can use up. If your server has IPv6, give the network an IPv6 subnet too: add `enable_ipv6: true` under `networks: default:` and a second entry under `ipam: config:`, such as `- subnet: fd13:2130::/64`.
 
 Behind a reverse proxy of your own instead of Caddy: remove the `caddy` service, publish port 8000 of `web` to your proxy (`127.0.0.1:8000:8000` for one on the same machine), and make sure `TRUSTED_PROXIES` in `compose.yaml` covers the address the proxy's requests arrive from. The proxy must set `X-Forwarded-For` and `X-Forwarded-Proto`, and pass `/api/v1/events` on without buffering it, for live updates.

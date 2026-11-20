@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from teimerr import SERVER_VERSION
 from teimerr.db.database import Database, create_db_engine
-from teimerr.db.migrate import DatabaseFromNewerReleaseError, upgrade
+from teimerr.db.migrate import UnknownRevisionError, upgrade
 from teimerr.observability.error_tracking import init_error_tracking
 from teimerr.observability.logs import configure_logging
 from teimerr.services import setup
@@ -29,8 +29,8 @@ from teimerr.worker import run as run_worker
 EXIT_BAD_SETTINGS = 2
 # uvicorn's exit code when the server fails to start.
 EXIT_STARTUP_FAILED = 3
-# `migrate` met a database that a newer release migrated (decision 0034).
-EXIT_DATABASE_FROM_NEWER_RELEASE = 4
+# `migrate` met a database migrated by newer code (decision 0034).
+EXIT_UNKNOWN_REVISION = 4
 # On shutdown, open requests get this long to finish before they are cut.
 _GRACEFUL_SHUTDOWN_SECONDS = 5
 
@@ -97,17 +97,17 @@ def version_line() -> str:
 def _migrate(settings: Settings) -> None:
     try:
         upgrade(settings.sqlalchemy_url)
-    except DatabaseFromNewerReleaseError as error:
+    except UnknownRevisionError as error:
         log.error(
-            "database_from_newer_release",
+            "database_revision_unknown",
             revision=error.revision,
             hint=(
-                "A newer release of Teimerr migrated this database, and going back isn't "
-                "supported. Run that release or a later one, or restore a backup taken "
-                "before the upgrade."
+                "Newer code migrated this database: a newer release, or a branch with a "
+                "migration this code lacks. Going back isn't supported. Run that code or "
+                "newer, or restore a backup taken before it ran."
             ),
         )
-        raise SystemExit(EXIT_DATABASE_FROM_NEWER_RELEASE) from None
+        raise SystemExit(EXIT_UNKNOWN_REVISION) from None
 
 
 async def _print_setup_code(settings: Settings) -> None:

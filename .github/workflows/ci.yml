@@ -9,8 +9,11 @@ on:
 permissions:
   contents: read
 
+# A pull request's newer push cancels its older run. Every commit on main gets
+# a run of its own: a shared group would drop runs still waiting, and with
+# them those commits' sha- images.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -182,13 +185,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Version
-        id: version
-        run: |
-          sha=${GITHUB_SHA::7}
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("apps/server/pyproject.toml", "rb"))["project"]["version"])')
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "version=$version+g$sha" >> "$GITHUB_OUTPUT"
+      - name: Commit
+        id: commit
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -196,14 +195,14 @@ jobs:
           context: .
           load: true
           tags: ghcr.io/teimerr/teimerr:ci
-          build-args: GIT_SHA=${{ steps.version.outputs.sha }}
+          build-args: GIT_SHA=${{ steps.commit.outputs.sha }}
           cache-from: type=gha,scope=image
           # A cache outage must not fail the build.
           cache-to: type=gha,scope=image,mode=max,ignore-error=true
       - name: Compose smoke test
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: scripts/compose-smoke-test.sh ci "$VERSION"
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: scripts/compose-smoke-test.sh ci "$SHA"
 
   # Branch protection requires this check and "CLA signed" (cla.yml). It passes
   # only when every job above passed, so adding a job needs no settings change.
@@ -221,8 +220,9 @@ jobs:
           echo "$RESULTS"
           [ "$(jq -r 'all(. == "success")' <<< "$RESULTS")" = true ]
 
-  # Every push to main that passed CI: the image for amd64 and arm64, as
-  # `edge` and `sha-<7>`. Staging deploys the sha- tags (decisions 0032, 0033).
+  # Every push to main that passed CI: the image for amd64 and arm64 as
+  # `sha-<7>`, and `edge` while the commit is still main's newest. Staging
+  # deploys the sha- tags (decisions 0032, 0033).
   publish:
     name: Publish image
     needs: ci-passed
@@ -239,10 +239,10 @@ jobs:
       - name: Tags
         id: tags
         run: |
-          image=ghcr.io/${GITHUB_REPOSITORY,,}
-          sha=${GITHUB_SHA::7}
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          { echo "tags<<EOF"; echo "$image:edge"; echo "$image:sha-$sha"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+          # The image is named teimerr whatever the repository is called
+          # (decision 0032); a fork publishes under its own owner.
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/teimerr" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -256,7 +256,20 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.tags.outputs.tags }}
+          tags: ${{ steps.tags.outputs.image }}:sha-${{ steps.tags.outputs.sha }}
           build-args: GIT_SHA=${{ steps.tags.outputs.sha }}
           cache-from: type=gha,scope=image
           cache-to: type=gha,scope=image,mode=max,ignore-error=true
+      # Runs for different commits finish in any order; only the newest moves edge.
+      - name: Move edge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.tags.outputs.image }}
+          SHA: ${{ steps.tags.outputs.sha }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main has moved on to ${head::7}; edge stays where it is."
+            exit 0
+          fi
+          docker buildx imagetools create --tag "$IMAGE:edge" "$IMAGE:sha-$SHA"

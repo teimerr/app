@@ -146,7 +146,7 @@ def test_migrate_brings_a_fresh_database_up_to_date(database_url: str) -> None:
 
 
 @pytest.mark.db
-def test_migrate_explains_a_database_from_a_newer_release(database_url: str) -> None:
+def test_migrate_explains_a_database_migrated_by_newer_code(database_url: str) -> None:
     """Going back to an older release stops at `migrate` (decision 0034), with a way out."""
     url = create_database(database_url)
     try:
@@ -162,7 +162,7 @@ def test_migrate_explains_a_database_from_a_newer_release(database_url: str) -> 
     assert "Traceback" not in stderr
     errors = [line for line in map(json.loads, stderr.splitlines()) if line["level"] == "error"]
     assert [(line["event"], line["revision"]) for line in errors] == [
-        ("database_from_newer_release", "9999")
+        ("database_revision_unknown", "9999")
     ]
     assert "restore a backup" in errors[0]["hint"]
 

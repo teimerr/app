@@ -14,7 +14,7 @@ A release is a server version: the image `ghcr.io/teimerr/teimerr:<version>` and
    git tag v<version> && git push origin v<version>
    ```
 
-3. The release workflow (`.github/workflows/release.yml`) checks that the tag, the pyproject version, `.env.example` and the notes agree and that the commit is on main, then publishes the image for amd64 and arm64 and the GitHub release. The notes' first line is `teimerr --version` from the published image.
+3. The release workflow (`.github/workflows/release.yml`) checks that the tag, the pyproject version, `.env.example` and the notes agree and that CI passed on the commit on main. It runs the release build as the self-host stack (`scripts/compose-smoke-test.sh`), then publishes the image for amd64 and arm64 and the GitHub release. The notes' first line is `teimerr --version` from the published image.
 
 ## What a release promises
 
