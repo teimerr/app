@@ -7,6 +7,7 @@ test keeps the two in step.
 """
 
 import ipaddress
+from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
@@ -73,6 +74,10 @@ class Settings(BaseSettings):
     signup_mode: SignupMode = Field(
         default="invite",
         description="invite: after the first admin, only with an invite link. open: anyone",
+    )
+    web_app_dir: Path | None = Field(
+        default=None,
+        description="The web app's build (`expo export --platform web`), served at /",
     )
     trusted_proxies: str = Field(
         default="127.0.0.1",
@@ -148,6 +153,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"use at least {MIN_SECRET_KEY_LENGTH} random characters, "
                 "e.g. from `openssl rand -base64 32`"
+            )
+        return value
+
+    @field_validator("web_app_dir")
+    @classmethod
+    def _built_web_app(cls, value: Path | None) -> Path | None:
+        if value is not None and not (value / "index.html").is_file():
+            raise ValueError(
+                "no index.html there; build the web app with "
+                "`pnpm --filter @teimerr/app web:export` and name its dist folder"
             )
         return value
 

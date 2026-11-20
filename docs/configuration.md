@@ -10,6 +10,7 @@ An empty value counts as unset, so `SENTRY_DSN=` in an `.env` file switches erro
 | `SECRET_KEY` | required, except by `migrate` | At least 32 random characters, for example from `openssl rand -base64 32`. The server derives every key from it: the one that signs access tokens, the one that encrypts stored client secrets, and the ones for the login cookie and rate limits (decision 0020). Keep it secret and keep it stable; see "Changing the secret key" below. |
 | `BASE_URL` | `http://localhost:8000` | The address people and apps reach this server at, such as `https://teimerr.example`: scheme and host, no path. Login redirects, the setup page and tokens name it, so it must match what the browser shows. Plain `http://` works only for `localhost`. |
 | `SIGNUP_MODE` | `invite` | `invite`: after the first admin, a new person needs an invite link from an admin. `open`: anyone who can sign in with the login provider gets an account. |
+| `WEB_APP_DIR` | unset | The web app's build, the `dist` folder `pnpm --filter @teimerr/app web:export` writes. The server serves it at `/`, so the web app shares the server's origin, which its sign-in needs (its redirect URI is `BASE_URL/auth`). Unset: the server serves the API only. The container image sets it. |
 | `TRUSTED_PROXIES` | `127.0.0.1` | The reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` the server believes, as comma-separated addresses or networks, or `*` for any. Rate limits count by the client address, so set it to your proxy: in Docker Compose, the network Caddy is on (for example `172.16.0.0/12`). |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, in any case. Health checks are logged at `DEBUG`. |
 | `LOG_FORMAT` | `json` | `json` writes one JSON object per line to stderr. `console` is easier to read during development. |
@@ -42,14 +43,14 @@ Teimerr needs Postgres 18 or newer with the pgvector extension, for example the 
 
 ## First start and login providers
 
-A new server has no login provider, so nobody can sign in yet. While it has no users, `teimerr web` writes a setup code and the address of the setup screen to its log at every start (event `setup_code`; codes last 24 hours). Open `BASE_URL/setup`, enter the code, and add a login provider. (The setup screen is part of the web app, which arrives in Phase 0.7.)
+A new server has no login provider, so nobody can sign in yet. While it has no users, `teimerr web` writes a setup code and the address of the setup screen to its log at every start (event `setup_code`; codes last 24 hours). Open `BASE_URL/setup`, enter the code, and add a login provider. The setup screen is part of the web app, so the server needs `WEB_APP_DIR`.
 
 1. In a Google Cloud project of your own, create an OAuth client of type **Web application**.
 2. Add the redirect URI the setup page shows, `BASE_URL/oauth/callback/google`.
 3. Set the OAuth consent screen to **In production**. Login asks only for `openid email profile`, which needs no verification by Google. (Phase 2 adds calendar scopes to the same client.)
-4. Paste the client ID and secret into the setup page and sign in with Google there. The provider is saved only once that sign-in works, and you become the server's admin.
+4. Paste the client ID and secret into the setup screen and sign in with Google there. The provider is saved only once that sign-in works, and you become the server's admin, signed in to the web app.
 
-After that, an admin changes the provider from the app's admin screen, which opens the same page. If the provider stops working (say the client was deleted), run `teimerr setup-code` on the server: it prints a code that opens the page without signing in, valid for an hour. Whoever finishes setup with it becomes an admin.
+After that, an admin changes the provider from the app's account screen, which opens the same screen with a code that works once, for 10 minutes. Signing in there with an account the server doesn't know saves the provider but signs nobody in. If the provider stops working (say the client was deleted), run `teimerr setup-code` on the server: it prints a code that opens the page without signing in, valid for an hour. Whoever finishes setup with it becomes an admin.
 
 With `SIGNUP_MODE=invite`, admins create invite links in the app. Each link works once, for 7 days.
 

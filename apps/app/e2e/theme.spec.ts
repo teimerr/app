@@ -18,8 +18,8 @@ function fontList(value: string): string {
 for (const scheme of ['light', 'dark'] as const satisfies readonly ColorScheme[]) {
   test(`the web app renders the theme's font and ${scheme} colors`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
-    await page.goto('/');
-    const heading = page.getByRole('heading', { level: 1, name: 'Teimerr' });
+    await page.goto('/sign-in');
+    const heading = page.getByRole('heading', { level: 1, name: 'Sign in to Teimerr' });
     await expect(heading).toBeVisible();
 
     const rendered = await heading.evaluate((element) => {
@@ -35,7 +35,7 @@ for (const scheme of ['light', 'dark'] as const satisfies readonly ColorScheme[]
     });
 
     expect(rendered.background).toBe(rgb(colors[scheme].background));
-    expect(rendered.color).toBe(rgb(colors[scheme].text));
+    expect(rendered.color).toBe(rgb(colors[scheme].foreground));
     expect(fontList(rendered.fontFamily)).toBe(fontList(webFontFamily));
   });
 }

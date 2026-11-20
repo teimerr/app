@@ -2,6 +2,11 @@ packages:
   - apps/app
   - packages/*
 
+# Install scripts that may run. @sentry/cli's only fetches its binary, which
+# comes from a per-platform optional package anyway.
+allowBuilds:
+  '@sentry/cli': false
+
 # One version per tool across the workspace; packages refer to these as "catalog:".
 catalog:
   "@playwright/test": 1.65.1
@@ -11,6 +16,13 @@ catalog:
   eslint-plugin-playwright: ^2.12.2
   typescript: ~6.0.3
   vitest: ~5.1.0
+
+minimumReleaseAgeExclude:
+  - "@tanstack/query-async-storage-persister@5.108.1"
+  - "@tanstack/query-core@5.108.1"
+  - "@tanstack/query-persist-client-core@5.108.1"
+  - "@tanstack/react-query-persist-client@5.108.1"
+  - "@tanstack/react-query@5.108.1"
 
 peerDependencyRules:
   allowedVersions:

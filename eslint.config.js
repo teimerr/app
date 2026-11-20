@@ -28,6 +28,8 @@ const projectSyntaxRules = [
 ];
 // Colors and fonts come from @teimerr/core's theme, which the server's error
 // page shares (decision 0022), so nothing in shipped code sets its own.
+const paletteClass =
+  '/(^|[\\s:])(bg|text|border|ring|shadow|fill|stroke|outline|divide|placeholder|from|via|to|caret|decoration)-(black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)\\b/';
 const themeSyntaxRules = [
   {
     selector:
@@ -40,6 +42,13 @@ const themeSyntaxRules = [
       'Property[key.name=/^(color|backgroundColor|borderColor|tintColor|fontFamily)$/][value.type="Literal"]',
     message:
       "Take colors and the font from @teimerr/core's theme (useColors(), fontStyle in the app). The server's error page uses the same values.",
+  },
+  {
+    // tailwind.config.js offers only the theme's colors, so a class naming
+    // Tailwind's palette (Reusables' components came with a few) does nothing.
+    selector: `Literal[value=${paletteClass}], TemplateElement[value.raw=${paletteClass}]`,
+    message:
+      "Use a theme color in classes (bg-background, text-muted-foreground, shadow-foreground/5, …). Tailwind's own palette isn't configured, so this class sets nothing.",
   },
 ];
 const e2eSyntaxRules = [
@@ -58,6 +67,15 @@ const phoneGlobals = [
   },
 ];
 
+// The app's phone code runs without a browser. Web code goes in a .web.ts file
+// next to the phone version (CLAUDE.md), such as src/lib/browser.web.ts.
+const browserGlobals = ['window', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage'].map(
+  (name) => ({
+    name,
+    message: `${name} exists only in browsers. Put web code in a .web.ts file next to the phone version, as src/lib/browser.web.ts does.`,
+  }),
+);
+
 module.exports = defineConfig([
   includeIgnoreFile(path.join(__dirname, '.gitignore')),
   { ignores: ['**/packages/api-client/src/schema.ts'] },
@@ -66,6 +84,22 @@ module.exports = defineConfig([
     linterOptions: { reportUnusedDisableDirectives: 'error' },
     rules: {
       'no-restricted-syntax': ['error', ...projectSyntaxRules],
+    },
+  },
+  {
+    // The app imports its own modules as @/… (apps/app/tsconfig.json). The
+    // TypeScript block above resolves imports with Node's rules only.
+    files: ['**/apps/app/**/*.{ts,tsx,mts}'],
+    settings: {
+      'import/resolver': {
+        typescript: { project: path.join(__dirname, 'apps/app/tsconfig.json') },
+        node: { extensions: ['.js', '.jsx', '.ts', '.tsx', '.mts', '.d.ts'] },
+      },
+    },
+    rules: {
+      // tsc checks every imported name. This rule can't follow the `export *`
+      // chains of @rn-primitives and expo-notifications and reports names that exist.
+      'import/namespace': 'off',
     },
   },
   {
@@ -80,6 +114,13 @@ module.exports = defineConfig([
     rules: {
       'no-restricted-globals': ['error', ...phoneGlobals],
       'no-restricted-syntax': ['error', ...projectSyntaxRules, ...themeSyntaxRules],
+    },
+  },
+  {
+    files: ['**/apps/app/src/**/*.ts', '**/apps/app/src/**/*.tsx'],
+    ignores: ['**/*.web.ts', '**/*.web.tsx', '**/*.test.ts', '**/*.test.tsx'],
+    rules: {
+      'no-restricted-globals': ['error', ...phoneGlobals, ...browserGlobals],
     },
   },
   {

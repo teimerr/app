@@ -59,6 +59,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/setup-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Setup Link
+         * @description A link to the setup screen, to change the login provider. It works once, for 10 minutes.
+         *
+         *     Signing in through the new provider there changes nobody's account: a
+         *     login new to this server stays unknown to it.
+         */
+        post: operations["create_setup_link_api_v1_admin_setup_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -193,6 +216,94 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter Code
+         * @description Check a setup code; what the setup screen offers next.
+         */
+        post: operations["enter_code_api_v1_setup_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Provider To Test
+         * @description Keep the provider to test with the code, replacing an earlier one.
+         *
+         *     Nothing changes for sign-ins yet. Next, the web app signs in through the
+         *     provider with `setup_code` on `/oauth/authorize`; only once that succeeds
+         *     is the provider saved.
+         */
+        put: operations["provider_to_test_api_v1_setup_provider_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tasks
+         * @description Every task of the account, newest first.
+         */
+        get: operations["list_tasks_api_v1_tasks_get"];
+        put?: never;
+        /**
+         * Create Task
+         * @description Add an open task.
+         */
+        post: operations["create_task_api_v1_tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Task
+         * @description Rename a task, or complete or reopen it.
+         */
+        patch: operations["update_task_api_v1_tasks__task_id__patch"];
         trace?: never;
     };
     "/healthz": {
@@ -405,6 +516,16 @@ export interface components {
             /** Used At */
             used_at: string | null;
         };
+        /** NewTask */
+        NewTask: {
+            /**
+             * Id
+             * @description Chosen by the app, so that retrying after a lost answer adds the task once. Sending an ID that is already one of your tasks returns that task unchanged.
+             */
+            id?: string | null;
+            /** Title */
+            title: string;
+        };
         /**
          * Problem
          * @description An error, in the Problem Details format (RFC 9457).
@@ -497,8 +618,95 @@ export interface components {
              */
             version: string;
         };
+        /** SetupCodeEntry */
+        SetupCodeEntry: {
+            /**
+             * Code
+             * @description As the log or the link shows it; dashes optional
+             */
+            code: string;
+        };
+        /** SetupInfo */
+        SetupInfo: {
+            /**
+             * Configured
+             * @description The providers this server has now
+             */
+            configured: components["schemas"]["LoginKind"][];
+            /**
+             * Providers
+             * @description The kinds of provider to choose from
+             */
+            providers: components["schemas"]["SetupProviderChoice"][];
+            /** @description start: the first admin sets up a new server. cli: from `teimerr setup-code`; whoever finishes becomes an admin. admin: an admin changes the provider. */
+            purpose: components["schemas"]["SetupPurpose"];
+        };
+        /** SetupLink */
+        SetupLink: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Url
+             * @description Opens the web app's setup screen with a one-time setup code
+             */
+            url: string;
+        };
+        /** SetupProvider */
+        SetupProvider: {
+            /** Client Id */
+            client_id: string;
+            /** Client Secret */
+            client_secret: string;
+            /** Code */
+            code: string;
+            kind: components["schemas"]["LoginKind"];
+        };
+        /** SetupProviderChoice */
+        SetupProviderChoice: {
+            kind: components["schemas"]["LoginKind"];
+            /**
+             * Redirect Uri
+             * @description Register this with the provider before testing
+             */
+            redirect_uri: string;
+        };
+        /** @enum {string} */
+        SetupPurpose: "start" | "cli" | "admin";
         /** @enum {string} */
         SignupMode: "open" | "invite";
+        /** Task */
+        Task: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            status: components["schemas"]["TaskStatus"];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** TaskChange */
+        TaskChange: {
+            /** @description done completes; open reopens */
+            status?: components["schemas"]["TaskStatus"] | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** @enum {string} */
+        TaskStatus: "open" | "done";
         /** @enum {string} */
         UserRole: "admin" | "member";
     };
@@ -618,6 +826,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_setup_link_api_v1_admin_setup_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupLink"];
+                };
             };
             /** @description Problem Details (RFC 9457) */
             default: {
@@ -847,6 +1084,167 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PushTest"];
+                };
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    enter_code_api_v1_setup_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupCodeEntry"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupInfo"];
+                };
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    provider_to_test_api_v1_setup_provider_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupProvider"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_tasks_api_v1_tasks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"][];
+                };
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_task_api_v1_tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTask"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Problem Details (RFC 9457) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_task_api_v1_tasks__task_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
                 };
             };
             /** @description Problem Details (RFC 9457) */

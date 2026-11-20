@@ -16,7 +16,13 @@
     "web": {
       "output": "single"
     },
-    "plugins": ["expo-router"],
+    "plugins": [
+      "expo-router",
+      "expo-web-browser",
+      "expo-secure-store",
+      "expo-notifications",
+      "@sentry/react-native"
+    ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true

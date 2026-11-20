@@ -9,6 +9,12 @@
 3. The app swaps the code at `/oauth/token`, refreshes there, and signs out at
    `/oauth/revoke`.
 
+The setup screen signs in the same way, naming its setup code (`setup_code`):
+the sign-in goes through the provider being tested (`teimerr.web.routes.v1.setup`)
+instead of a saved one. Coming back, the server saves that provider and
+settles who is admin (`teimerr.services.setup`), then signs the web app in as
+the person who tested it, if they have an account here.
+
 The person sees no server page on the way, only redirects. The one exception
 is an error page, for a request the server can't send back to the app
 (decision 0022).
@@ -26,7 +32,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from teimerr.db.models import LoginKind
-from teimerr.services import accounts, login_providers, rate_limits
+from teimerr.services import accounts, login_providers, rate_limits, setup
 from teimerr.services.accounts import SignInRefusedError
 from teimerr.services.keys import UnreadableCredentialError
 from teimerr.services.login_providers import ProviderConfig
@@ -43,13 +49,29 @@ from teimerr.web.deps import (
 from teimerr.web.flow import AUTHORIZE
 from teimerr.web.oauth.clients import WEB_CLIENT_ID
 from teimerr.web.oauth.providers import ProviderError
-from teimerr.web.oauth.server import HttpCall, Invalid, OAuthResponse, Redirect
+from teimerr.web.oauth.server import HttpCall, Invalid, OAuthResponse, Redirect, Valid
 
 REFRESH_COOKIE = "teimerr_refresh"
 REFRESH_COOKIE_PATH = "/oauth/token"
 LOGIN_KINDS: frozenset[LoginKind] = frozenset({"google", "oidc"})
 # The authorization request parameter that names the provider (a Teimerr extension).
 LOGIN_METHOD = "login_method"
+# Names the setup code whose provider the sign-in tests (a Teimerr extension).
+SETUP_CODE = "setup_code"
+
+SETUP_ONLY_ON_WEB = "Setup runs in the web app."
+SETUP_CODE_GONE = (
+    "The setup code is wrong, used or expired, or no provider was entered for it. "
+    "Start setup again."
+)
+SETUP_TEST_FAILED = (
+    "The test sign-in didn't work, so nothing was saved. "
+    "Check the client ID, the secret and the redirect URI."
+)
+SETUP_SAVED_FOR_SOMEONE_ELSE = (
+    "The login provider works and is saved. The account you tested it with "
+    "has no access to this server, so you're not signed in."
+)
 
 router = APIRouter(include_in_schema=False)
 log = structlog.stdlib.get_logger(__name__)
@@ -107,12 +129,25 @@ async def authorize(
             return _back_to_app(location)
         case Invalid(description):
             return pages.error_page("This sign-in link doesn't work", description, status=400)
-        case _:
+        case Valid(client_id):
             pass
-    config = await provider_config(database, keys, request.query_params.get(LOGIN_METHOD, ""))
-    if config is None:
-        description = "Name a login_method that this server's server-info lists."
-        return _back_to_app(await server.refuse(database, call, "invalid_request", description))
+    method = request.query_params.get(LOGIN_METHOD, "")
+    setup_code = request.query_params.get(SETUP_CODE)
+    if setup_code is None:
+        config = await provider_config(database, keys, method)
+        if config is None:
+            description = "Name a login_method that this server's server-info lists."
+            return _back_to_app(await server.refuse(database, call, "invalid_request", description))
+    else:
+        if client_id != WEB_CLIENT_ID:
+            return _back_to_app(
+                await server.refuse(database, call, "invalid_request", SETUP_ONLY_ON_WEB)
+            )
+        config = await _provider_under_test(database, keys, setup_code, method)
+        if config is None:
+            return _back_to_app(
+                await server.refuse(database, call, "access_denied", SETUP_CODE_GONE)
+            )
     request.session.clear()
     request.session[AUTHORIZE] = [[name, value] for name, value in call.query]
     try:
@@ -136,27 +171,84 @@ async def callback(
     if not isinstance(query, list):
         return pages.start_again()
     call = _stored_authorization(settings.base_url, query)  # pyright: ignore[reportUnknownArgumentType]
-    config = await provider_config(database, keys, kind)
-    if dict(call.query).get(LOGIN_METHOD) != kind or config is None:
+    params = dict(call.query)
+    if params.get(LOGIN_METHOD) != kind:
         return pages.start_again()
-    try:
-        identity = await providers.finish(request, config)
-        async with database.system_session() as db:
-            user_id = await accounts.sign_in(
-                db,
-                identity,
-                signup_mode=settings.signup_mode,
-                invite_code=dict(call.query).get("invite"),
-            )
-    except ProviderError as error:
-        location = await server.refuse(database, call, "access_denied", str(error))
-    except SignInRefusedError as refused:
-        log.info("sign_in_refused", reason=refused.refusal.name)
-        location = await server.refuse(database, call, "access_denied", refused.refusal.value)
+    setup_code = params.get(SETUP_CODE)
+    if setup_code is not None:
+        location = await _finish_setup(
+            request, call, setup_code, kind, database, keys, server, providers
+        )
     else:
-        location = await server.authorize(database, call, user_id)
+        config = await provider_config(database, keys, kind)
+        if config is None:
+            return pages.start_again()
+        try:
+            identity = await providers.finish(request, config)
+            async with database.system_session() as db:
+                user_id = await accounts.sign_in(
+                    db,
+                    identity,
+                    signup_mode=settings.signup_mode,
+                    invite_code=params.get("invite"),
+                )
+        except ProviderError as error:
+            location = await server.refuse(database, call, "access_denied", str(error))
+        except SignInRefusedError as refused:
+            log.info("sign_in_refused", reason=refused.refusal.name)
+            location = await server.refuse(database, call, "access_denied", refused.refusal.value)
+        else:
+            location = await server.authorize(database, call, user_id)
     request.session.clear()
     return _back_to_app(location)
+
+
+async def _provider_under_test(
+    database: DatabaseDep, keys: KeysDep, setup_code: str, kind: str
+) -> ProviderConfig | None:
+    """The provider the setup screen entered for this code, if the code is valid."""
+    async with database.system_session() as db:
+        test = await setup.find_test(db, keys, setup_code)
+    if test is None or test.config.kind != kind:
+        return None
+    return test.config
+
+
+async def _finish_setup(
+    request: Request,
+    call: HttpCall,
+    setup_code: str,
+    kind: str,
+    database: DatabaseDep,
+    keys: KeysDep,
+    server: OAuthServerDep,
+    providers: LoginProvidersDep,
+) -> str:
+    """Back from a setup screen's test sign-in: save the provider, then sign the person in.
+
+    Where to send the browser: the web app, with a code for the person who
+    tested the provider, or with an error that says what happened.
+    """
+    async with database.system_session() as db:
+        test = await setup.find_test(db, keys, setup_code)
+    if test is None or test.config.kind != kind:
+        return await server.refuse(database, call, "access_denied", SETUP_CODE_GONE)
+    try:
+        identity = await providers.finish(request, test.config)
+    except ProviderError:
+        log.info("setup_test_failed", setup_code_id=test.grant.code_id, kind=kind)
+        return await server.refuse(database, call, "access_denied", SETUP_TEST_FAILED)
+    try:
+        async with database.system_session() as db:
+            result = await setup.complete(db, keys, test.grant.code_id, test.config, identity)
+    except SignInRefusedError as refused:
+        log.info("setup_refused", setup_code_id=test.grant.code_id, reason=refused.refusal.name)
+        return await server.refuse(database, call, "access_denied", refused.refusal.value)
+    if result is None:
+        return await server.refuse(database, call, "access_denied", SETUP_CODE_GONE)
+    if result.user_id is None:
+        return await server.refuse(database, call, "access_denied", SETUP_SAVED_FOR_SOMEONE_ELSE)
+    return await server.authorize(database, call, result.user_id)
 
 
 @router.post("/oauth/token", dependencies=[rate_limited(rate_limits.TOKEN, answer="oauth")])

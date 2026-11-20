@@ -1,30 +1,18 @@
-import { DEFAULT_SERVER_URL } from '@teimerr/core';
-import { StyleSheet, Text, View } from 'react-native';
+import { Redirect } from 'expo-router';
+import { View } from 'react-native';
 
-import { fontStyle, useColors } from '../theme';
+import { Spinner } from '@/components/spinner';
+import { useAuth } from '@/lib/auth';
 
-export default function HomeScreen() {
-  const colors = useColors();
-  return (
-    <View style={styles.container}>
-      <Text role="heading" aria-level={1} style={[styles.title, fontStyle, { color: colors.text }]}>
-        Teimerr
-      </Text>
-      <Text style={[fontStyle, { color: colors.muted }]}>Server: {DEFAULT_SERVER_URL}</Text>
-    </View>
-  );
+/** Where the app opens: the tasks when signed in, sign-in otherwise. */
+export default function Start() {
+  const { state } = useAuth();
+  if (state.status === 'loading') {
+    return (
+      <View className="bg-background flex-1 items-center justify-center">
+        <Spinner />
+      </View>
+    );
+  }
+  return <Redirect href={state.status === 'signed-in' ? '/tasks' : '/sign-in'} />;
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    padding: 16,
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: '700',
-  },
-});

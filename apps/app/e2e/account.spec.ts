@@ -1,0 +1,87 @@
+import { anotherDevice, expect, failedRequest, test } from './fixtures';
+import { chooseGoogleAccount, signIn, signUp } from './helpers';
+
+test('the account lists this device', async ({ page }) => {
+  await signUp(page);
+
+  await page.goto('/account');
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible();
+  const devices = page.getByRole('list', { name: 'Signed-in devices' });
+  await expect(devices.getByRole('listitem')).toHaveCount(1);
+  await expect(devices.getByText('This device')).toBeVisible();
+});
+
+test.describe('signing another device out', () => {
+  // The other device's stream and refresh are refused once it is signed out.
+  test.use({ allowedBrowserErrors: [failedRequest(400), failedRequest(401)] });
+
+  test('ends that device’s session at once', async ({ page, browser }) => {
+    const account = await signUp(page);
+    const phone = await anotherDevice(browser);
+    await signIn(phone, account);
+    await page.goto('/account');
+
+    const devices = page.getByRole('list', { name: 'Signed-in devices' });
+    await expect(devices.getByRole('listitem')).toHaveCount(2);
+    await devices.getByRole('button', { name: /^Sign out / }).click();
+
+    await expect(devices.getByRole('listitem')).toHaveCount(1);
+    await expect(phone.getByRole('heading', { level: 1, name: 'Sign in to Teimerr' })).toBeVisible();
+    await expect(phone.getByRole('alert')).toHaveText('You were signed out.');
+    await phone.close();
+  });
+});
+
+test.describe('a test notification', () => {
+  test.use({ allowedBrowserErrors: [failedRequest(409)] });
+
+  test('without a phone, says no device has notifications on', async ({ page }) => {
+    await signUp(page);
+    await page.goto('/account');
+
+    await page.getByRole('button', { name: 'Send a test notification' }).click();
+
+    await expect(page.getByRole('alert')).toHaveText('No device of this account has notifications on.');
+  });
+});
+
+test('deleting the account removes it, after a confirmation', async ({ page }) => {
+  const account = await signUp(page);
+  await page.goto('/account');
+
+  await page.getByRole('button', { name: 'Delete account…' }).click();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete account…' }).click();
+  await page.getByRole('button', { name: 'Delete account', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Teimerr' })).toBeVisible();
+
+  // The same Google account is a stranger now, and this server is invite-only.
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await chooseGoogleAccount(page, account);
+  await expect(page.getByRole('alert')).toHaveText(/invite-only/);
+});
+
+test.describe('signing out after a reload', () => {
+  // The spent refresh cookie, replayed below, is refused.
+  test.use({ allowedBrowserErrors: [failedRequest(400)] });
+
+  test('ends the session on the server, not only in the tab', async ({ page, context }) => {
+    await signUp(page);
+    await page.reload();
+    const cookie = (await context.cookies()).find((each) => each.name === 'teimerr_refresh');
+    expect(cookie).toBeDefined();
+
+    await page.getByRole('link', { name: 'Account' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Teimerr' })).toBeVisible();
+
+    const replay = await page.request.post('/oauth/token', {
+      form: { grant_type: 'refresh_token', client_id: 'teimerr-web' },
+      headers: { Cookie: `teimerr_refresh=${cookie?.value ?? ''}` },
+    });
+    expect(replay.status()).toBe(400);
+    expect(((await replay.json()) as { error: string }).error).toBe('invalid_grant');
+  });
+});

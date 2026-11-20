@@ -23,19 +23,19 @@ docker compose up -d --wait db     # Postgres 18 + pgvector for the tests
 uv sync && pnpm install
 uv run ruff format . && uv run ruff check . && uv run pyright && uv run pytest
 pnpm lint && pnpm typecheck && pnpm test
-pnpm e2e:coverage && pnpm e2e      # Playwright against the exported web build
+pnpm e2e:coverage && pnpm e2e      # Playwright: the exported web build against a real server
 pnpm api:generate                  # after any API change; commit the result
 pnpm theme:sync                    # after changing packages/core/src/theme.json
 ```
 
-Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr` and `export SECRET_KEY=$(openssl rand -base64 32)`, then `uv run teimerr migrate`, `LOG_FORMAT=console uv run teimerr web` and, for background jobs, `LOG_FORMAT=console uv run teimerr worker`. The log prints a setup code for the web app's setup screen (`/setup`, Phase 0.7). [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run.
+Run the server with `export DATABASE_URL=postgresql://teimerr:teimerr@localhost:5432/teimerr` and `export SECRET_KEY=$(openssl rand -base64 32)`, then `uv run teimerr migrate`, `LOG_FORMAT=console uv run teimerr web` and, for background jobs, `LOG_FORMAT=console uv run teimerr worker`. With `WEB_APP_DIR=apps/app/dist` (after `pnpm --filter @teimerr/app web:export`) it serves the web app too; the log prints a setup code for its `/setup` screen. [docs/configuration.md](docs/configuration.md) lists every setting. Tests make a database of their own for each run, and so does the e2e server (`apps/server/tests/e2e_server.py`), which Playwright starts.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `apps/server/` | Python: FastAPI web + worker (uv). Package `teimerr` in `src/`: `db/`, `jobs.py`, `services/`, `web/`, `worker.py`, `observability/`; `tests/` mirrors it. |
-| `apps/app/` | Expo app. Screens in `src/app/` (Expo Router), Playwright specs in `e2e/`. |
+| `apps/app/` | Expo app. Screens in `src/app/` (Expo Router); components in `src/components/`, those from React Native Reusables in `src/components/ui/` (ours to edit, decision 0028); sessions, data and live updates in `src/lib/`; Playwright specs in `e2e/`. |
 | `packages/core/` | Pure TypeScript shared by the app: time, formatting, server address. |
 | `packages/api-client/` | Generated from the server's OpenAPI spec. Never edit by hand. |
 | `deploy/compose/` | Self-host Docker Compose. |
@@ -63,9 +63,11 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 - Every error response of the API is Problem Details (RFC 9457), sent as `application/problem+json`. Raise `teimerr.web.errors.ApiError`, never `HTTPException`. The OAuth endpoints answer with OAuth errors (RFC 6749 §5.2), redirected to the app where they can be. [ruff TID251; test_api_contract checks every operation documents its errors as `Problem`]
 - An API route that needs the caller takes `CallerDep` (or `AdminDep`) from `teimerr.web.auth`: a valid access token whose device session is still active. Login, setup and invite routes take `rate_limited(limit, answer=…)`, counted per client address in Postgres; `answer` makes the 429 an OAuth error or an HTML page to match the route.
 - Screens belong to the app, never the server. The server renders one page, the sign-in error page, for errors it can't send back to the app (decision 0022). [test_api_contract: the routes outside the spec]
-- Font and colors come from `packages/core/src/theme.json`, for the app and for the server's error page alike. App code takes them from `@teimerr/core`'s theme and sets none of its own [ESLint]; the web app renders them [e2e: theme.spec.ts]; the server ships an equal copy and its templates set no color or font [test_theme]. After changing the theme, run `pnpm theme:sync`.
+- Font and colors come from `packages/core/src/theme.json`, for the app and for the server's error page alike. App code styles with classes naming theme colors (`bg-background`, `text-muted-foreground`), or takes values from `@teimerr/core`'s theme, and sets no color or font of its own; Tailwind's own palette isn't configured [ESLint: color literals and palette classes]. The web app renders them [e2e: theme.spec.ts]; `src/global.css` is generated from the theme [vitest: theme-css.test.mts]; the server ships an equal copy and its templates set no color or font [test_theme]. After changing the theme, run `pnpm theme:sync`.
 - The app talks to whichever server the user chose. No hard-coded Teimerr hostnames [ESLint]; features come from `GET /api/server-info`.
-- Code that ships to phones (`apps/app/src`, `packages/*/src`) can't assume web or Node globals behave the same on React Native. [ESLint: no global `URL`]
+- Code that ships to phones (`apps/app/src`, `packages/*/src`) can't assume web or Node globals behave the same on React Native. [ESLint: no global `URL`] Browser APIs are used only in `.web.ts` files next to the phone version (`browser`, `token-store`, `push`, `share`), so phone code never touches one. [ESLint: no `window`, `navigator`, `localStorage`… outside `.web.ts`]
+- The app's server data goes through TanStack Query, cached on the device and written there within the tap that changes it. The cache holds only what the server said; changes on their way are drawn over it from the mutation queue (`useTaskList`), so no refetch hides one. A change that must survive being offline is a mutation with defaults registered when the session starts (`registerTaskMutations`), so it resumes after a restart, in order. Its request must be safe to repeat: a create sends an ID the app chose. A server out of reach counts as offline (`serverUnreachable`): changes wait, they don't fail.
+- Tokens: phones keep the refresh token in secure storage, the web app never sees it (httpOnly cookie). Access tokens live in memory. Only the server's `invalid_grant` means the session ended; then the app signs out and clears its cache. Anything else in the way of `/oauth/token` (a captive portal, a proxy) is a try-again-later.
 
 ## Logs and error reports
 
@@ -75,7 +77,8 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 ## Tests
 
 - Every PR has tests. Python tests run against a real Postgres; don't mock it away and don't skip when it's down.
-- Every screen needs a Playwright test. `pnpm e2e:coverage` fails when a screen in `apps/app/src/app/` isn't visited by any spec's `page.goto()`. Specs import `test` from `e2e/fixtures.ts`, which fails a test on browser console errors.
+- Every screen needs a Playwright test. `pnpm e2e:coverage` fails when a screen in `apps/app/src/app/` isn't visited by any spec's `page.goto()`. Specs import `test` from `e2e/fixtures.ts`, which fails a test on browser console errors; a test that provokes an error response names it in `allowedBrowserErrors`.
+- E2E tests run against a real server with a fake Google (`apps/server/tests/e2e_server.py`). Each test signs up people of its own (`e2e/helpers.ts`) and is a client address of its own, so tests run in parallel without sharing state.
 - Flaky tests get fixed, not retried or skipped: CI fails a run in which a test only passed on retry.
 
 ## 007 reference
