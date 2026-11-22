@@ -1,42 +1,69 @@
 import type { StoredSession } from './token-store';
 
-/**
- * The web app stores no tokens: the server keeps its refresh token in an
- * httpOnly cookie that only /oauth/token receives, and the access token lives
- * in memory. What it keeps is a marker that this browser signed in to this
- * server, so a browser that never did isn't sent to /oauth/token on every
- * visit only to be refused.
- */
 export type { StoredSession };
 
 const KEY = 'teimerr.signed-in';
+let inMemory: StoredSession | null = null;
+let useMemory = false;
 
-export function loadSession(): Promise<StoredSession | null> {
-  const server = readMarker();
-  return Promise.resolve(server === null ? null : { server });
-}
-
-export function saveSession(session: StoredSession): Promise<void> {
+/** The marker contains the server and session ID. The browser holds the refresh cookie. */
+function readSession(): StoredSession | null {
+  if (useMemory) return inMemory;
   try {
-    localStorage.setItem(KEY, session.server);
+    const raw = localStorage.getItem(KEY);
+    if (raw === null) return null;
+    const stored = JSON.parse(raw) as Partial<StoredSession> | null;
+    if (stored && typeof stored.server === 'string' && typeof stored.id === 'string') {
+      return { server: stored.server, id: stored.id };
+    }
   } catch {
-    // Storage is off: the next visit starts signed out.
+    // Legacy markers contain only an origin. They cannot identify a session.
   }
-  return Promise.resolve();
+  return null;
 }
 
-export function clearSession(): Promise<void> {
+export async function loadSession(): Promise<StoredSession | null> {
+  return readSession();
+}
+
+export async function saveSession({ server, id }: StoredSession): Promise<void> {
   try {
-    localStorage.removeItem(KEY);
+    localStorage.setItem(KEY, JSON.stringify({ server, id }));
+    useMemory = false;
+    inMemory = null;
   } catch {
-    // Nothing to forget.
+    useMemory = true;
+    inMemory = { server, id };
   }
-  return Promise.resolve();
 }
 
-function readMarker(): string | null {
+export async function clearSession(id: string): Promise<void> {
+  if (!matchesSession(id)) return;
+  if (useMemory) inMemory = null;
+  else localStorage.removeItem(KEY);
+}
+
+export function matchesSession(id: string): boolean {
+  return readSession()?.id === id;
+}
+
+export function watchSession(changed: () => void): () => void {
+  const listener = (event: StorageEvent) => {
+    if (event.storageArea === localStorage && (event.key === KEY || event.key === null)) changed();
+  };
+  window.addEventListener('storage', listener);
+  return () => window.removeEventListener('storage', listener);
+}
+
+/** Read the ID from a token received directly from the same-origin token endpoint. */
+export function newSessionId(accessToken: string): string | null {
+  const payload = accessToken.split('.')[1];
+  if (payload === undefined) return null;
   try {
-    return localStorage.getItem(KEY);
+    const claims = JSON.parse(atob(payload.replaceAll('-', '+').replaceAll('_', '/'))) as {
+      sid?: unknown;
+    } | null;
+    return typeof claims?.sid === 'string' && claims.sid !== '' ? claims.sid : null;
   } catch {
     return null;
   }

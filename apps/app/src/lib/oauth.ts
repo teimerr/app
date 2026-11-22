@@ -116,7 +116,9 @@ export async function revokeToken(server: string, token: string): Promise<void> 
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: encodeQuery({ client_id: CLIENT_ID, token }),
-      credentials: 'same-origin',
+      // The explicit token identifies the session. Leave any newer session's
+      // cookie alone, even if another tab signs in while revocation runs.
+      credentials: 'omit',
     });
   } catch {
     // Offline: the session expires on the server when it isn't refreshed.

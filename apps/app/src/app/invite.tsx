@@ -1,13 +1,12 @@
-import { encodeQuery, normalizeServerUrl, type LoginMethod } from '@teimerr/core';
-import { Link, router, useLocalSearchParams } from 'expo-router';
+import type { LoginMethod } from '@teimerr/core';
+import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform } from 'react-native';
 
 import { LoginButtons } from '@/components/login-buttons';
 import { Notice } from '@/components/notice';
 import { Screen } from '@/components/screen';
 import { Spinner } from '@/components/spinner';
-import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/lib/auth';
 import { messageFor } from '@/lib/errors';
@@ -15,15 +14,19 @@ import { useFlash } from '@/lib/flash';
 import { serverName } from '@/lib/format';
 import { useServerCheck, webServer } from '@/lib/server-info';
 
-/**
- * Where an invite link lands: `BASE_URL/invite?code=…` in the web app, or
- * `teimerr://invite?server=…&code=…` in the phone app, which the web page
- * offers. It hands the invite to sign-in; the server uses it up when the new
- * account is made (decision 0005).
- */
 export default function Invite() {
-  const params = useLocalSearchParams<{ code?: string; server?: string }>();
-  const server = inviteServer(params.server);
+  return Platform.OS === 'web' ? (
+    <WebInvite />
+  ) : (
+    <Screen title="Invite">
+      <Notice>Open the original invite link in your browser to create your account.</Notice>
+    </Screen>
+  );
+}
+
+function WebInvite() {
+  const params = useLocalSearchParams<{ code?: string }>();
+  const server = webServer();
   const code = params.code ?? '';
   const { state, signIn } = useAuth();
   const check = useServerCheck(server);
@@ -33,7 +36,7 @@ export default function Invite() {
   const [error, setError] = useState<string | null>();
   const shownError = error === undefined ? flash : error;
 
-  if (server === null || code === '') {
+  if (code === '') {
     return (
       <Screen title="Invite">
         <Notice tone="error">This invite link is incomplete. Ask for a new one.</Notice>
@@ -45,9 +48,7 @@ export default function Invite() {
     setBusy(method);
     setError(null);
     try {
-      if ((await signIn({ server, method, invite: code }, 'invite')) === 'signed-in') {
-        router.replace('/tasks');
-      }
+      await signIn({ server, method, invite: code }, 'invite');
     } catch (cause) {
       setError(messageFor(cause));
     } finally {
@@ -75,26 +76,6 @@ export default function Invite() {
       ) : (
         <Notice tone="error">{check.data.problem}</Notice>
       )}
-      {Platform.OS === 'web' ? (
-        <View className="gap-1">
-          <Text className="text-muted-foreground text-sm">Using Teimerr on a phone?</Text>
-          <Link href={`teimerr://invite?${encodeQuery({ server, code })}`} asChild>
-            <Button variant="link" className="self-start px-0">
-              <Text>Open this invite in the app</Text>
-            </Button>
-          </Link>
-        </View>
-      ) : null}
     </Screen>
   );
-}
-
-/** The web app's own server, or on phones the one the link names. */
-function inviteServer(named: string | undefined): string | null {
-  if (Platform.OS === 'web') return webServer();
-  try {
-    return named === undefined ? null : normalizeServerUrl(named);
-  } catch {
-    return null;
-  }
 }

@@ -1,31 +1,38 @@
+import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 
-/**
- * Where a phone keeps its session between starts: the server and the refresh
- * token, in the Keychain (iOS) or the Keystore (Android). The web app keeps
- * nothing here; its refresh token is an httpOnly cookie (token-store.web.ts).
- */
 export type StoredSession = {
+  id: string;
   server: string;
-  /** On phones only; the web app's is a cookie. */
+  /** On phones only. The web app uses an httpOnly cookie. */
   refreshToken?: string;
 };
 
 const KEY = 'teimerr.session';
 
-export async function loadSession(): Promise<StoredSession | null> {
+// A refresh already writing to secure storage must finish before sign-out
+// deletes the record. An old session must never delete its replacement.
+let pending = Promise.resolve();
+
+function change<T>(work: () => Promise<T>): Promise<T> {
+  const result = pending.then(work);
+  pending = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+type StoredPhoneSession = { id?: string; server: string; refreshToken: string };
+
+async function readSession(): Promise<StoredPhoneSession | null> {
   const raw = await SecureStore.getItemAsync(KEY);
   if (raw === null) return null;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    // A phone's session can be resumed only with its refresh token.
-    if (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      typeof (parsed as Record<string, unknown>)['server'] === 'string' &&
-      typeof (parsed as Record<string, unknown>)['refreshToken'] === 'string'
-    ) {
-      return parsed as StoredSession;
+    const stored = JSON.parse(raw) as Partial<StoredSession> | null;
+    if (stored && typeof stored.server === 'string' && typeof stored.refreshToken === 'string') {
+      return {
+        ...(typeof stored.id === 'string' ? { id: stored.id } : {}),
+        server: stored.server,
+        refreshToken: stored.refreshToken,
+      };
     }
   } catch {
     // Unreadable: start signed out.
@@ -33,12 +40,41 @@ export async function loadSession(): Promise<StoredSession | null> {
   return null;
 }
 
-export async function saveSession(session: StoredSession): Promise<void> {
-  await SecureStore.setItemAsync(KEY, JSON.stringify(session), {
+function writeSession(session: StoredSession): Promise<void> {
+  return SecureStore.setItemAsync(KEY, JSON.stringify(session), {
     keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
   });
 }
 
-export async function clearSession(): Promise<void> {
-  await SecureStore.deleteItemAsync(KEY);
+export function loadSession(): Promise<StoredSession | null> {
+  return change(async () => {
+    const stored = await readSession();
+    if (stored === null) return null;
+    const session = { ...stored, id: stored.id ?? randomUUID() };
+    // Keep existing phone logins. A new ID also separates them from legacy caches.
+    if (stored.id === undefined) await writeSession(session);
+    return session;
+  });
+}
+
+export function saveSession(session: StoredSession): Promise<void> {
+  return change(() => writeSession(session));
+}
+
+export function clearSession(id: string): Promise<void> {
+  return change(async () => {
+    if ((await readSession())?.id === id) await SecureStore.deleteItemAsync(KEY);
+  });
+}
+
+export function matchesSession(_id: string): boolean {
+  return true;
+}
+
+export function watchSession(_changed: () => void): () => void {
+  return () => undefined;
+}
+
+export function newSessionId(_accessToken: string): string | null {
+  return randomUUID();
 }

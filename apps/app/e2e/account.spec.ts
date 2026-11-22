@@ -1,5 +1,5 @@
 import { anotherDevice, expect, failedRequest, test } from './fixtures';
-import { chooseGoogleAccount, signIn, signUp } from './helpers';
+import { chooseGoogleAccount, newAccount, signIn, signUp } from './helpers';
 
 test('the account lists this device', async ({ page }) => {
   await signUp(page);
@@ -84,4 +84,17 @@ test.describe('signing out after a reload', () => {
     expect(replay.status()).toBe(400);
     expect(((await replay.json()) as { error: string }).error).toBe('invalid_grant');
   });
+});
+
+test('switching accounts signs out the other tab in the same browser', async ({ page, context }) => {
+  const first = await signUp(page);
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.getByRole('link', { name: 'Account' }).click();
+  await expect(other.getByText(`${first}@example.com`, { exact: false })).toBeVisible();
+
+  const second = await signUp(page, newAccount());
+  await page.getByRole('link', { name: 'Account' }).click();
+  await expect(page.getByText(`${second}@example.com`, { exact: false })).toBeVisible();
+  await expect(other.getByRole('heading', { name: 'Sign in to Teimerr' })).toBeVisible();
 });
