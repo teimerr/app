@@ -15,6 +15,9 @@ updates:
     groups:
       python:
         patterns: ["*"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   # The image's base images (pinned by digest) and the images in the
   # Compose files: security fixes reach self-hosters through a release.
@@ -25,6 +28,9 @@ updates:
     groups:
       docker:
         patterns: ["*"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: docker-compose
     directories: ["/", "/deploy/compose"]
@@ -32,6 +38,9 @@ updates:
       interval: weekly
     groups:
       compose:
+        patterns: ["*"]
+      security:
+        applies-to: security-updates
         patterns: ["*"]
 
 # npm is left out on purpose: Expo pins React Native and its native modules
