@@ -11,11 +11,11 @@
 # GIT_SHA (7 hex characters) makes the version <pyproject version>+g<sha>.
 
 # uv, copied into the server stage. A stage of its own so Dependabot updates it.
-FROM ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
 
 # The web app. Its export is the same on every architecture, so it is built
 # once, natively, on the machine that runs the build.
-FROM --platform=$BUILDPLATFORM node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS web
+FROM --platform=$BUILDPLATFORM node:26.13.1-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS web
 ENV CI=1 EXPO_NO_TELEMETRY=1
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -35,7 +35,7 @@ RUN pnpm --filter @teimerr/app web:export
 
 # The server and its dependencies, in a virtual environment that the final
 # stage copies as it is. The same base image, so the venv's Python is there.
-FROM python:3.14.10-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS server
+FROM python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS server
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -64,7 +64,7 @@ RUN if [ -n "$GIT_SHA" ]; then \
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --package teimerr-server --no-editable
 
-FROM python:3.14.10-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+FROM python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
 RUN groupadd --system --gid 10001 teimerr \
  && useradd --system --uid 10001 --gid teimerr --home-dir /app --no-create-home \
       --shell /usr/sbin/nologin teimerr
