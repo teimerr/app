@@ -29,6 +29,20 @@ test('the invite stays in the browser', async ({ page }) => {
   await expect(page.locator('a[href^="teimerr:"]')).toHaveCount(0);
 });
 
+test('an expired sign-in returns to the original invite', async ({ page }) => {
+  const { code } = await newInvite(page.request);
+  await page.goto(`/invite?code=${code}`);
+  const google = page.getByRole('button', { name: 'Sign in with Google' });
+  await google.click();
+  await expect(page.getByRole('heading', { name: 'Choose a test account' })).toBeVisible();
+  await page.context().clearCookies({ name: 'teimerr_flow' });
+  await page.getByRole('button', { name: 'Cancel' }).click();
+
+  await expect(page).toHaveURL(`/invite?code=${code}`);
+  await expect(page.getByRole('alert')).toHaveText(/expired or was started in another tab/);
+  await expect(google).toBeEnabled();
+});
+
 test('an invite link without its code says so', async ({ page }) => {
   await page.goto('/invite');
 

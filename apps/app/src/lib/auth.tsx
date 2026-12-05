@@ -169,10 +169,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const pending = takePendingSignIn();
       if (pending === null || params['state'] !== pending.state) {
+        // The server uses bare /auth to restart a lost flow. Only use the
+        // pending sign-in to find the screen, since there is no code to exchange.
+        const restart = Object.keys(params).length === 0 ? pending : null;
         throw new WebSignInError(
           'invalid_request',
           'This sign-in expired or was started in another tab. Start again.',
-          'sign-in',
+          restart?.from ?? 'sign-in',
+          restart?.invite,
         );
       }
       const server = webServer();

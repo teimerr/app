@@ -2,8 +2,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 
-import { Screen } from '@/components/screen';
-import { Spinner } from '@/components/spinner';
 import { useAuth, WebSignInError } from '@/lib/auth';
 import { messageFor } from '@/lib/errors';
 import { setFlash } from '@/lib/flash';
@@ -46,9 +44,5 @@ export default function Auth() {
     );
   }, [finishWebSignIn, params]);
 
-  return (
-    <Screen title="Signing in…" centered>
-      <Spinner label="Signing in…" size="large" />
-    </Screen>
-  );
+  return null;
 }

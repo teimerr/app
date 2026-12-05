@@ -9,6 +9,9 @@ SameSite=Lax: the provider's redirect back is a top-level GET, which carries
 it, while a form posted from another site doesn't.
 """
 
+import secrets
+
+from itsdangerous import BadSignature, Signer
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -21,6 +24,26 @@ FLOW_PATHS = ("/oauth/authorize", "/oauth/callback/")
 
 # The app's authorization request, as [name, value] pairs.
 AUTHORIZE = "authorize"
+
+
+def native_return_state(keys: InstanceKeys) -> str:
+    """A random provider state that identifies a phone even after the flow cookie expires."""
+    return _native_state_signer(keys).sign(secrets.token_urlsafe(32)).decode("ascii")
+
+
+def is_native_return(keys: InstanceKeys, state: str | None) -> bool:
+    """Identify the destination for an error. Sign-in still requires the flow cookie."""
+    if state is None:
+        return False
+    try:
+        _native_state_signer(keys).unsign(state)
+    except BadSignature:
+        return False
+    return True
+
+
+def _native_state_signer(keys: InstanceKeys) -> Signer:
+    return Signer(keys.cookie_secret, salt="teimerr native sign-in return")
 
 
 class FlowCookieMiddleware:

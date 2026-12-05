@@ -35,7 +35,7 @@ export default function SignIn() {
 }
 
 /** Signs in to `server` with `method`, once its server-info allows it. */
-function useSignInTo() {
+function useSignInTo({ reportCheckError = false } = {}) {
   const { signIn } = useAuth();
   const [busy, setBusy] = useState<LoginMethod | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +45,8 @@ function useSignInTo() {
     try {
       const checked = await check();
       if (!checked.ok) {
-        setError(checked.problem);
+        // The server-info query shows its own failures on Cloud and web.
+        if (reportCheckError) setError(checked.problem);
       } else if (!checked.methods.includes(method)) {
         setError('This server no longer offers that way to sign in. Choose another.');
       } else {
@@ -71,8 +72,8 @@ function WebSignIn({ message }: { message: string | null }) {
     return <WebServerAddress onBack={() => setSwitching(false)} />;
   }
   return (
-    <Screen title="Sign in to Teimerr" centered="wide">
-      <ServerCard server={server} />
+    <Screen title="Sign in to Teimerr" centered>
+      <ServerCard server={server} disabled={busy !== null} onPress={() => setSwitching(true)} />
       {message !== null ? <Notice tone="error">{message}</Notice> : null}
       {check.data === undefined ? (
         <Spinner />
@@ -95,9 +96,6 @@ function WebSignIn({ message }: { message: string | null }) {
         </View>
       )}
       {error !== null ? <Notice tone="error">{error}</Notice> : null}
-      <Button variant="secondary" className="self-center" onPress={() => setSwitching(true)}>
-        <Text>Connect to a different server</Text>
-      </Button>
     </Screen>
   );
 }
@@ -119,7 +117,7 @@ function WebServerAddress({ onBack }: { onBack: () => void }) {
   };
 
   return (
-    <Screen title="Connect to a different server" centered="wide">
+    <Screen title="Connect to a different server" centered>
       <ServerAddressField
         address={address}
         error={error}
@@ -142,13 +140,12 @@ function WebServerAddress({ onBack }: { onBack: () => void }) {
 /**
  * Phones open on Teimerr Cloud with the methods the app ships with, so the
  * first screen isn't blank. Cloud's server-info replaces them when it
- * arrives, and a tap waits for it (decision 0026). A self-hosted server is a
- * smaller step below.
+ * arrives, and a tap waits for it (decision 0026).
  */
 function PhoneSignIn({ message }: { message: string | null }) {
   const [selfHosted, setSelfHosted] = useState(false);
   return (
-    <Screen title={selfHosted ? 'Connect to a different server' : 'Sign in to Teimerr'} centered="wide">
+    <Screen title={selfHosted ? 'Connect to a different server' : 'Sign in to Teimerr'} centered>
       {message !== null ? <Notice tone="error">{message}</Notice> : null}
       {selfHosted ? (
         <SelfHostedSignIn onBack={() => setSelfHosted(false)} />
@@ -166,7 +163,7 @@ function CloudSignIn({ onSelfHosted }: { onSelfHosted: () => void }) {
   const methods = cloud.data === undefined ? CLOUD_LOGIN_METHODS : cloud.data.ok ? cloud.data.methods : [];
   return (
     <View className="gap-4">
-      <ServerCard server={DEFAULT_SERVER_URL} />
+      <ServerCard server={DEFAULT_SERVER_URL} disabled={busy !== null} onPress={onSelfHosted} />
       <LoginButtons
         methods={methods}
         busy={busy}
@@ -176,9 +173,6 @@ function CloudSignIn({ onSelfHosted }: { onSelfHosted: () => void }) {
       />
       {cloud.data !== undefined && !cloud.data.ok ? <Notice tone="error">{cloud.data.problem}</Notice> : null}
       {error !== null ? <Notice tone="error">{error}</Notice> : null}
-      <Button variant="secondary" className="self-center" onPress={onSelfHosted}>
-        <Text>Connect to a different server</Text>
-      </Button>
     </View>
   );
 }
@@ -189,7 +183,7 @@ function SelfHostedSignIn({ onBack }: { onBack: () => void }) {
   );
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState<ServerCheck | null>(null);
-  const { busy, error, start } = useSignInTo();
+  const { busy, error, start } = useSignInTo({ reportCheckError: true });
 
   const connect = async () => {
     // Enter in the field connects too, and loading disables only the button.
@@ -211,15 +205,12 @@ function SelfHostedSignIn({ onBack }: { onBack: () => void }) {
     <View className="gap-4">
       {checked?.ok === true ? (
         <>
-          <ServerCard server={checked.server} />
+          <ServerCard server={checked.server} disabled={busy !== null} onPress={() => setChecked(null)} />
           <LoginButtons
             methods={checked.methods}
             busy={busy}
             onPress={(method) => void start(() => checkServer(checked.server), method)}
           />
-          <Button variant="ghost" className="self-center" onPress={() => setChecked(null)}>
-            <Text>Change server</Text>
-          </Button>
         </>
       ) : (
         <>

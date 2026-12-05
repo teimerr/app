@@ -4,11 +4,11 @@ import { Image, useColorScheme, View } from 'react-native';
 import googleSignInArtwork from '@/assets/google-sign-in.json';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
+import { cn } from '@/lib/utils';
 
 /**
- * One button per login method. The tapped one shows a spinner in place of its
- * label while the app checks the server and opens the provider; the others
- * wait.
+ * One button per login method. The tapped one shows a spinner while the
+ * app checks the server and opens the provider; the others wait.
  */
 export function LoginButtons({
   methods,
@@ -51,20 +51,21 @@ export function LoginButton({
     return (
       <Button
         variant="ghost"
-        className="group max-w-full self-center p-0"
+        className={cn('group h-11 w-[198px] max-w-full self-center p-0', busy && 'opacity-100')}
         aria-label="Sign in with Google"
         disabled={disabled}
         loading={busy && 'Signing in…'}
         onPress={onPress}
       >
-        <Image
-          source={{ uri: googleSignInArtwork[scheme] }}
-          // Faded behind the spinner, like a label is hidden, so the pill keeps its outline.
-          style={{ width: 198, maxWidth: '100%', height: 44, opacity: busy ? 0.15 : 1 }}
-          resizeMode="contain"
-          fadeDuration={0}
-          aria-hidden
-        />
+        {!busy ? (
+          <Image
+            source={{ uri: googleSignInArtwork[scheme] }}
+            className="h-full w-full"
+            resizeMode="contain"
+            fadeDuration={0}
+            aria-hidden
+          />
+        ) : null}
         {!disabled ? (
           <View
             className="absolute inset-0 rounded-full group-hover:bg-foreground/10 group-active:bg-foreground/15"
