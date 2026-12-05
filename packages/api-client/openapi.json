@@ -857,7 +857,7 @@
         ]
       },
       "post": {
-        "description": "A one-time link that lets one person sign up. It is valid for 7 days.\n\nReturns 409 if the email already has a pending or accepted invite.",
+        "description": "A one-time link that lets one person sign up. It is valid for 7 days.\n\nReturns 409 if the email is the admin's own or already has a pending or\naccepted invite.",
         "operationId": "create_invite_api_v1_admin_invites_post",
         "requestBody": {
           "content": {

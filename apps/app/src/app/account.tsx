@@ -40,32 +40,42 @@ import { messageFor } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
 import { PUSH_SUPPORTED } from "@/lib/push";
 
+const BACK = { href: "/tasks", label: "Tasks" } as const;
+
 /** The account: devices, notifications, sign out and delete; for admins, invites and setup. */
 export default function Account() {
   const { state } = useAuth();
-  if (state.status === "loading") {
-    return (
-      <Screen title="Account">
-        <Spinner label="Loading account…" />
-      </Screen>
-    );
-  }
+  if (state.status === "loading") return <AccountLoading />;
   if (state.status !== "signed-in") return <Redirect href="/" />;
   return <AccountScreen key={state.session.id} api={state.session.api} server={state.session.server} />;
 }
 
+function AccountLoading() {
+  return (
+    <Screen title="Account" back={BACK}>
+      <Spinner label="Loading account…" />
+    </Screen>
+  );
+}
+
+/**
+ * The screen appears once, with everything the server has for it, so nothing
+ * moves in after it is drawn. A part that failed shows its error in its place.
+ */
 function AccountScreen({ api, server }: { api: ApiClient; server: string }) {
   const me = useMe(api);
+  const sessions = useDeviceSessions(api);
+  const isAdmin = me.data?.role === "admin";
+  const invites = useInvites(api, isAdmin);
   const { signOut } = useAuth();
+  if (me.isPending || sessions.isPending || (isAdmin && invites.isPending)) {
+    return <AccountLoading />;
+  }
   return (
-    <Screen title="Account" back={{ href: "/tasks", label: "Tasks" }}>
+    <Screen title="Account" back={BACK}>
       <ServerCard server={server} />
       {me.data === undefined ? (
-        me.error !== null ? (
-          <Notice tone="error">{messageFor(me.error)}</Notice>
-        ) : (
-          <Spinner />
-        )
+        <Notice tone="error">{messageFor(me.error)}</Notice>
       ) : (
         <View className="gap-0.5">
           {me.data.display_name && me.data.display_name !== me.data.email ? (
@@ -78,8 +88,8 @@ function AccountScreen({ api, server }: { api: ApiClient; server: string }) {
       )}
       <Notifications api={api} />
       <Devices api={api} />
-      {me.data?.role === "admin" ? <Admin api={api} /> : null}
-      <View className="border-border flex-row flex-wrap items-center gap-3 border-t pt-4">
+      {me.data?.role === "admin" ? <Admin api={api} ownEmail={me.data.email} /> : null}
+      <View className="border-border mb-8 flex-row flex-wrap items-center gap-3 border-t pt-4">
         <Button variant="outline" onPress={() => void signOut()}>
           <Text>Sign out</Text>
         </Button>
@@ -115,10 +125,9 @@ function Notifications({ api }: { api: ApiClient }) {
       <View className="flex-row flex-wrap gap-3">
         <Button
           variant="outline"
-          disabled={sending}
+          loading={sending && "Sending…"}
           onPress={() => sendTestPush()}
         >
-          {sending ? <Spinner label="Sending…" /> : null}
           <Text>Send a test notification</Text>
         </Button>
         {status.data === "denied" ? (
@@ -151,7 +160,7 @@ function Devices({ api }: { api: ApiClient }) {
   return (
     <Section title="Signed-in devices">
       {sessions.data === undefined ? (
-        <Spinner />
+        <Notice tone="error">{messageFor(sessions.error)}</Notice>
       ) : (
         <SettingsList label="Signed-in devices">
           {sessions.data.map((device) => (
@@ -195,7 +204,7 @@ function clientName(client: "ios" | "android" | "web"): string {
   }[client];
 }
 
-function Admin({ api }: { api: ApiClient }) {
+function Admin({ api, ownEmail }: { api: ApiClient; ownEmail: string }) {
   const setupLink = useSetupLink(api);
   const { mutate: openSetup } = setupLink;
   const changeProvider = () =>
@@ -214,7 +223,7 @@ function Admin({ api }: { api: ApiClient }) {
 
   return (
     <>
-      <InvitedUsers api={api} />
+      <InvitedUsers api={api} ownEmail={ownEmail} />
       <Section title="Login provider">
         <Text className="text-muted-foreground">
           Change how people sign in to this server. The new provider is saved
@@ -223,10 +232,9 @@ function Admin({ api }: { api: ApiClient }) {
         <Button
           variant="outline"
           className="self-start"
-          disabled={setupLink.isPending}
+          loading={setupLink.isPending && "Opening setup…"}
           onPress={changeProvider}
         >
-          {setupLink.isPending ? <Spinner label="Opening setup…" /> : null}
           <Text>Change login provider</Text>
         </Button>
         {setupLink.error !== null ? (
@@ -237,7 +245,7 @@ function Admin({ api }: { api: ApiClient }) {
   );
 }
 
-function InvitedUsers({ api }: { api: ApiClient }) {
+function InvitedUsers({ api, ownEmail }: { api: ApiClient; ownEmail: string }) {
   const invites = useInvites(api, true);
   const { mutate: revoke, isPending: revoking, error: revokeError } = useRevokeInvite(api);
   const [now, setNow] = useState(Date.now);
@@ -263,8 +271,7 @@ function InvitedUsers({ api }: { api: ApiClient }) {
       <Text className="text-muted-foreground">
         Invite someone to create an account with a one-time link.
       </Text>
-      <CreateInviteDialog api={api} />
-      {invites.isPending ? <Spinner label="Loading invites…" /> : null}
+      <CreateInviteDialog api={api} ownEmail={ownEmail} />
       {invites.error !== null ? <Notice tone="error">{messageFor(invites.error)}</Notice> : null}
       {people.length > 0 ? (
         <SettingsList label="Invited users">

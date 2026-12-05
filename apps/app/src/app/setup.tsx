@@ -8,7 +8,6 @@ import { LoginButton } from '@/components/login-buttons';
 import { Notice } from '@/components/notice';
 import { Screen } from '@/components/screen';
 import { ServerCard } from '@/components/server-card';
-import { Spinner } from '@/components/spinner';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/lib/auth';
@@ -152,8 +151,7 @@ function CodeStep({ code, onChange, enter }: { code: string; onChange: (code: st
         autoComplete="off"
         spellCheck={false}
       />
-      <Button className="self-center" disabled={busy} onPress={() => void submit()}>
-        {busy ? <Spinner tone="primaryForeground" label="Checking the code…" /> : null}
+      <Button className="self-center" loading={busy && 'Checking the code…'} onPress={() => void submit()}>
         <Text>Check code</Text>
       </Button>
     </View>

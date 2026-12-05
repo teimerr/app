@@ -12,6 +12,31 @@ test('the account lists this device', async ({ page }) => {
   const devices = page.getByRole('list', { name: 'Signed-in devices' });
   await expect(devices.getByRole('listitem')).toHaveCount(1);
   await expect(devices.getByText('This device')).toBeVisible();
+  // Room below the last actions, so they don't sit on the screen's edge.
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true }).locator('..'))
+    .toHaveCSS('margin-bottom', '32px');
+});
+
+test('the account appears at once, when all of it has loaded', async ({ page }) => {
+  await signUp(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/v1/me/sessions', async (route) => {
+    await held;
+    await route.fallback();
+  });
+
+  await page.goto('/account');
+
+  await expect(page.getByRole('progressbar', { name: 'Loading account…' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Server' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 2 })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+  release();
+  await expect(page.getByRole('list', { name: 'Signed-in devices' }).getByRole('listitem')).toHaveCount(1);
+  await expect(page.getByRole('group', { name: 'Server' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Notifications' })).toBeVisible();
+  await expect(page.getByRole('progressbar')).toHaveCount(0);
 });
 
 test.describe('signing another device out', () => {

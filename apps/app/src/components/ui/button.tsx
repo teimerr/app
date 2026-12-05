@@ -1,7 +1,10 @@
+import { Spinner } from '@/components/spinner';
 import { TextClassContext } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
+import type { Colors } from '@teimerr/core';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { Platform, Pressable } from 'react-native';
+import type { ReactNode } from 'react';
+import { Platform, Pressable, View } from 'react-native';
 
 const buttonVariants = cva(
   cn(
@@ -60,17 +63,47 @@ const buttonTextVariants = cva(
   },
 );
 
-type ButtonProps = React.ComponentProps<typeof Pressable> & VariantProps<typeof buttonVariants>;
+type Variant = NonNullable<VariantProps<typeof buttonVariants>['variant']>;
 
-function Button({ className, variant, size, disabled, ...props }: ButtonProps) {
+const spinnerTone: Record<Variant, keyof Colors> = {
+  default: 'primaryForeground',
+  destructive: 'destructiveForeground',
+  outline: 'foreground',
+  secondary: 'secondaryForeground',
+  ghost: 'foreground',
+  danger: 'destructive',
+};
+
+type ButtonProps = Omit<React.ComponentProps<typeof Pressable>, 'children'> &
+  VariantProps<typeof buttonVariants> & {
+    children?: ReactNode;
+    /**
+     * While set, the spinner's label: the button can't be pressed, and a
+     * spinner covers its content, which keeps its place so the button keeps
+     * its size and nothing around it moves.
+     */
+    loading?: string | false;
+  };
+
+function Button({ className, variant, size, disabled, loading, children, ...props }: ButtonProps) {
+  const busy = typeof loading === 'string';
+  const textClass = buttonTextVariants({ variant });
   return (
-    <TextClassContext.Provider value={buttonTextVariants({ variant })}>
+    <TextClassContext.Provider value={busy ? cn(textClass, 'opacity-0') : textClass}>
       <Pressable
-        className={cn(buttonVariants({ variant, size, disabled: disabled === true }), className)}
-        disabled={disabled}
+        className={cn(buttonVariants({ variant, size, disabled: disabled === true || busy }), className)}
+        disabled={disabled === true || busy}
+        aria-busy={busy}
         role="button"
         {...props}
-      />
+      >
+        {children}
+        {busy ? (
+          <View className="absolute inset-0 items-center justify-center" pointerEvents="none">
+            <Spinner tone={spinnerTone[variant ?? 'default']} label={loading} />
+          </View>
+        ) : null}
+      </Pressable>
     </TextClassContext.Provider>
   );
 }
