@@ -12,9 +12,8 @@ test('the app opens on sign-in, with the methods this server offers', async ({ p
   const artwork = google.locator('img');
   await expect(artwork).toHaveAttribute('src', /^data:image\/png;base64,/);
   await expect(artwork).toHaveJSProperty('naturalWidth', 540);
-  const server = page.getByRole('group', { name: 'Server' });
+  const server = page.getByRole('button', { name: /^Change server/ });
   await expect(server.getByText('localhost:8082', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Connect to a different server' })).toBeVisible();
 });
 
 test.describe('mouse interaction', () => {
@@ -35,8 +34,7 @@ test.describe('mouse interaction', () => {
   });
 });
 
-test('sign-in is centered on a wide screen', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+test('sign-in is centered in the viewport', async ({ page }) => {
   await page.goto('/sign-in');
   const screen = page.getByRole('main', { name: 'Sign in to Teimerr' });
   await expect(screen.getByRole('heading')).toHaveCSS('text-align', 'center');
@@ -44,6 +42,32 @@ test('sign-in is centered on a wide screen', async ({ page }) => {
     const bounds = element.getBoundingClientRect();
     return Math.abs(bounds.top + bounds.height / 2 - innerHeight / 2);
   })).toBeLessThan(3);
+});
+
+test('the Google sign-in spinner replaces the artwork at full opacity', async ({ page }) => {
+  await page.goto('/sign-in');
+  const google = page.getByRole('button', { name: 'Sign in with Google' });
+  await expect(google).toBeEnabled();
+
+  // Expire the cached server info and hold its recheck before the tab leaves.
+  await page.clock.setFixedTime(Date.now() + 10 * 60_000);
+  let sendServerInfo: () => void = () => undefined;
+  const waiting = new Promise<void>((resolve) => { sendServerInfo = resolve; });
+  await page.route('**/api/server-info', async (route) => {
+    await waiting;
+    await route.continue();
+  }, { times: 1 });
+
+  try {
+    await google.click();
+    await expect(google.getByLabel('Signing in…')).toBeVisible();
+    await expect(google).toBeDisabled();
+    await expect(google).toHaveCSS('opacity', '1');
+    await expect(google.locator('img')).toHaveCount(0);
+  } finally {
+    sendServerInfo();
+  }
+  await expect(page.getByRole('heading', { name: 'Choose a test account' })).toBeVisible();
 });
 
 for (const { address, destination } of [
@@ -55,7 +79,8 @@ for (const { address, destination } of [
       route.fulfill({ contentType: 'text/html', body: '<h1>Server sign-in</h1>' }),
     );
     await page.goto('/sign-in');
-    await page.getByRole('button', { name: 'Connect to a different server' }).click();
+    await page.getByRole('button', { name: /^Change server/ }).click();
+    await expect(page.getByRole('heading', { name: 'Connect to a different server' })).toBeVisible();
     const field = page.getByRole('textbox', { name: 'Server address' });
     await field.fill('file:///tmp');
     await field.press('Enter');
@@ -73,8 +98,22 @@ test('someone with an account signs in and stays signed in across a reload', asy
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page).toHaveURL('/sign-in');
 
+  let exchangeCode: () => void = () => undefined;
+  const waiting = new Promise<void>((resolve) => { exchangeCode = resolve; });
+  await page.route('**/oauth/token', async (route) => {
+    await waiting;
+    await route.continue();
+  }, { times: 1 });
+
   await page.getByRole('button', { name: 'Sign in with Google' }).click();
-  await chooseGoogleAccount(page, account);
+  try {
+    await Promise.all([page.waitForRequest('**/oauth/token'), chooseGoogleAccount(page, account)]);
+    await expect(page).toHaveURL(/\/auth\?/);
+    await expect(page.getByRole('main')).toHaveCount(0);
+    await expect(page.getByLabel('Signing in…')).toHaveCount(0);
+  } finally {
+    exchangeCode();
+  }
   await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
   await page.reload();
 

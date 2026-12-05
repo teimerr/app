@@ -291,7 +291,31 @@ def test_a_callback_without_a_sign_in_in_progress_starts_again(browser: TestClie
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
 
 
-def test_a_callback_for_another_provider_starts_again(
+@pytest.mark.parametrize("app_client", [NATIVE_CLIENT, ("teimerr-android", "teimerr://auth")])
+def test_an_expired_phone_sign_in_returns_to_the_app(
+    browser: TestClient, google: FakeGoogle, app_client: tuple[str, str]
+) -> None:
+    _, challenge = pkce_pair()
+    to_google = browser.get(
+        "/oauth/authorize", params=authorize_params(challenge, client=app_client)
+    )
+    callback = google.consent(to_google.headers["location"], sub=_new_sub())
+    browser.cookies.clear()
+
+    response = browser.get(callback)
+
+    assert response.status_code == 302
+    location = response.headers["location"]
+    assert location.startswith("teimerr://auth?")
+    assert redirect_params(location) == {
+        "error": "invalid_request",
+        "error_description": "This sign-in has expired or was started elsewhere. Start again.",
+    }
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_a_callback_for_another_provider_returns_an_error_to_the_app(
     browser: TestClient, google: FakeGoogle
 ) -> None:
     _, challenge = pkce_pair()
@@ -300,8 +324,10 @@ def test_a_callback_for_another_provider_starts_again(
 
     response = browser.get(callback.replace("/oauth/callback/google", "/oauth/callback/oidc"))
 
-    assert response.status_code == 400
-    assert "Start again" in response.text
+    assert response.status_code == 302
+    location = response.headers["location"]
+    assert location.startswith("teimerr://auth?")
+    assert redirect_params(location)["error"] == "invalid_request"
 
 
 @pytest.mark.parametrize("login_method", ["", "oidc", "apple", "nonsense"])

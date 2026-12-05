@@ -3,8 +3,9 @@
 The browser passes through the server on its way to the login provider and
 back, as redirects. It shows a page only when it can't go back to the app: the
 app's request names an unknown client or redirect URI (RFC 6749 §4.1.2.1 rules
-out redirecting there), the sign-in has expired, or the address is sending
-too many requests. Every other screen belongs to the app.
+out redirecting there), the sign-in has expired and there is no app to send
+the browser to, or the address is sending too many requests. Every other
+screen belongs to the app.
 
 The page takes its font and colors from the app's theme (`teimerr.web.theme`).
 Jinja escapes every value. It loads nothing, runs no script and can't be framed.

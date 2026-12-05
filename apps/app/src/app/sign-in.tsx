@@ -71,8 +71,8 @@ function WebSignIn({ message }: { message: string | null }) {
     return <WebServerAddress onBack={() => setSwitching(false)} />;
   }
   return (
-    <Screen title="Sign in to Teimerr" centered="wide">
-      <ServerCard server={server} />
+    <Screen title="Sign in to Teimerr" centered>
+      <ServerCard server={server} disabled={busy !== null} onPress={() => setSwitching(true)} />
       {message !== null ? <Notice tone="error">{message}</Notice> : null}
       {check.data === undefined ? (
         <Spinner />
@@ -95,9 +95,6 @@ function WebSignIn({ message }: { message: string | null }) {
         </View>
       )}
       {error !== null ? <Notice tone="error">{error}</Notice> : null}
-      <Button variant="secondary" className="self-center" onPress={() => setSwitching(true)}>
-        <Text>Connect to a different server</Text>
-      </Button>
     </Screen>
   );
 }
@@ -119,7 +116,7 @@ function WebServerAddress({ onBack }: { onBack: () => void }) {
   };
 
   return (
-    <Screen title="Connect to a different server" centered="wide">
+    <Screen title="Connect to a different server" centered>
       <ServerAddressField
         address={address}
         error={error}
@@ -142,13 +139,12 @@ function WebServerAddress({ onBack }: { onBack: () => void }) {
 /**
  * Phones open on Teimerr Cloud with the methods the app ships with, so the
  * first screen isn't blank. Cloud's server-info replaces them when it
- * arrives, and a tap waits for it (decision 0026). A self-hosted server is a
- * smaller step below.
+ * arrives, and a tap waits for it (decision 0026).
  */
 function PhoneSignIn({ message }: { message: string | null }) {
   const [selfHosted, setSelfHosted] = useState(false);
   return (
-    <Screen title={selfHosted ? 'Connect to a different server' : 'Sign in to Teimerr'} centered="wide">
+    <Screen title={selfHosted ? 'Connect to a different server' : 'Sign in to Teimerr'} centered>
       {message !== null ? <Notice tone="error">{message}</Notice> : null}
       {selfHosted ? (
         <SelfHostedSignIn onBack={() => setSelfHosted(false)} />
@@ -166,7 +162,7 @@ function CloudSignIn({ onSelfHosted }: { onSelfHosted: () => void }) {
   const methods = cloud.data === undefined ? CLOUD_LOGIN_METHODS : cloud.data.ok ? cloud.data.methods : [];
   return (
     <View className="gap-4">
-      <ServerCard server={DEFAULT_SERVER_URL} />
+      <ServerCard server={DEFAULT_SERVER_URL} disabled={busy !== null} onPress={onSelfHosted} />
       <LoginButtons
         methods={methods}
         busy={busy}
@@ -176,9 +172,6 @@ function CloudSignIn({ onSelfHosted }: { onSelfHosted: () => void }) {
       />
       {cloud.data !== undefined && !cloud.data.ok ? <Notice tone="error">{cloud.data.problem}</Notice> : null}
       {error !== null ? <Notice tone="error">{error}</Notice> : null}
-      <Button variant="secondary" className="self-center" onPress={onSelfHosted}>
-        <Text>Connect to a different server</Text>
-      </Button>
     </View>
   );
 }
@@ -209,15 +202,12 @@ function SelfHostedSignIn({ onBack }: { onBack: () => void }) {
     <View className="gap-4">
       {checked?.ok === true ? (
         <>
-          <ServerCard server={checked.server} />
+          <ServerCard server={checked.server} disabled={busy !== null} onPress={() => setChecked(null)} />
           <LoginButtons
             methods={checked.methods}
             busy={busy}
             onPress={(method) => void start(() => checkServer(checked.server), method)}
           />
-          <Button variant="ghost" className="self-center" onPress={() => setChecked(null)}>
-            <Text>Change server</Text>
-          </Button>
         </>
       ) : (
         <>

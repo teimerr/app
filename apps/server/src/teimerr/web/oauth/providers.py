@@ -64,12 +64,14 @@ class LoginProviders:
         """Where the provider sends the person back; the admin registers it with the provider."""
         return f"{self._base_url}/oauth/callback/{kind}"
 
-    async def start(self, request: Request, config: ProviderConfig) -> Response:
+    async def start(
+        self, request: Request, config: ProviderConfig, *, state: str | None
+    ) -> Response:
         """Send the person to the provider."""
         params = {"prompt": "select_account"} if config.kind == "google" else {}
         try:
             response: Response = await self._client(config).authorize_redirect(
-                request, self.redirect_uri(config.kind), **params
+                request, self.redirect_uri(config.kind), state=state, **params
             )
         except (httpx2.HTTPError, ValueError, KeyError) as error:
             # Discovery failed: the provider is down, or the issuer is wrong.

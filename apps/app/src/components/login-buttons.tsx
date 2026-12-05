@@ -5,11 +5,11 @@ import googleSignInArtwork from '@/assets/google-sign-in.json';
 import { Spinner } from '@/components/spinner';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
+import { cn } from '@/lib/utils';
 
 /**
- * One button per login method. The tapped one shows a spinner next to its
- * label while the app checks the server and opens the provider; the others
- * wait.
+ * One button per login method. The tapped one shows a spinner while the
+ * app checks the server and opens the provider; the others wait.
  */
 export function LoginButtons({
   methods,
@@ -52,30 +52,29 @@ export function LoginButton({
     return (
       <Button
         variant="ghost"
-        className="group max-w-full self-center p-0"
+        className={cn('group h-11 w-[198px] max-w-full self-center p-0', busy && 'opacity-100')}
         aria-label="Sign in with Google"
         aria-busy={busy}
         disabled={disabled}
         onPress={onPress}
       >
-        <Image
-          source={{ uri: googleSignInArtwork[scheme] }}
-          style={{ width: 198, maxWidth: '100%', height: 44 }}
-          resizeMode="contain"
-          fadeDuration={0}
-          aria-hidden
-        />
+        {busy ? (
+          <Spinner label="Signing in…" />
+        ) : (
+          <Image
+            source={{ uri: googleSignInArtwork[scheme] }}
+            className="h-full w-full"
+            resizeMode="contain"
+            fadeDuration={0}
+            aria-hidden
+          />
+        )}
         {!disabled ? (
           <View
             className="absolute inset-0 rounded-full group-hover:bg-foreground/10 group-active:bg-foreground/15"
             pointerEvents="none"
             aria-hidden
           />
-        ) : null}
-        {busy ? (
-          <View className="bg-background/85 absolute inset-0 items-center justify-center rounded-full">
-            <Spinner label="Signing in…" />
-          </View>
         ) : null}
       </Button>
     );

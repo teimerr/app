@@ -25,7 +25,7 @@ export function Screen({
   back?: { href: Href; label: string };
   masthead?: ReactNode;
   footer?: ReactNode;
-  centered?: boolean | 'wide';
+  centered?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -37,9 +37,8 @@ export function Screen({
         <ScrollView
           className="flex-1"
           contentContainerClassName={cn(
-            'items-center px-5 pb-4',
-            centered === true && 'grow justify-center',
-            centered === 'wide' && 'min-[672px]:grow min-[672px]:justify-center min-[672px]:py-4',
+            'items-center px-5',
+            centered ? 'grow justify-center py-4' : 'pb-4',
           )}
           keyboardShouldPersistTaps="handled"
         >
@@ -48,9 +47,8 @@ export function Screen({
             aria-label={title}
             className={cn(
               COLUMN,
-              masthead ? 'gap-2 min-[672px]:gap-3 min-[672px]:pt-6' : 'gap-[18px] pt-5',
-              centered === true && 'items-center',
-              centered === 'wide' && 'min-[672px]:pt-0',
+              masthead ? 'gap-2 min-[672px]:gap-3' : 'gap-[18px]',
+              !centered && (masthead ? 'min-[672px]:pt-6' : 'pt-5'),
             )}
           >
             {back ? <BackLink {...back} /> : null}
@@ -60,7 +58,7 @@ export function Screen({
                 aria-level={1}
                 className={cn(
                   'text-[29px] font-medium leading-tight tracking-[-1.3px] sm:text-4xl sm:tracking-[-1.6px]',
-                  centered === 'wide' && 'min-[672px]:text-center',
+                  centered && 'text-center',
                 )}
               >
                 {title}

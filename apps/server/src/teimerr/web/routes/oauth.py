@@ -46,8 +46,8 @@ from teimerr.web.deps import (
     OAuthServerDep,
     SettingsDep,
 )
-from teimerr.web.flow import AUTHORIZE
-from teimerr.web.oauth.clients import WEB_CLIENT_ID
+from teimerr.web.flow import AUTHORIZE, is_native_return, native_return_state
+from teimerr.web.oauth.clients import NATIVE_REDIRECT_URI, WEB_CLIENT_ID
 from teimerr.web.oauth.providers import ProviderError
 from teimerr.web.oauth.server import HttpCall, Invalid, OAuthResponse, Redirect, Valid
 
@@ -59,6 +59,7 @@ LOGIN_METHOD = "login_method"
 # Names the setup code whose provider the sign-in tests (a Teimerr extension).
 SETUP_CODE = "setup_code"
 
+SIGN_IN_EXPIRED = "This sign-in has expired or was started elsewhere. Start again."
 SETUP_ONLY_ON_WEB = "Setup runs in the web app."
 SETUP_CODE_GONE = (
     "The setup code is wrong, used or expired, or no provider was entered for it. "
@@ -114,6 +115,23 @@ def _back_to_app(location: str) -> Response:
     return RedirectResponse(location, status_code=302)
 
 
+def _restart_sign_in(request: Request, settings: SettingsDep, keys: KeysDep) -> Response:
+    if is_native_return(keys, request.query_params.get("state")):
+        # With no app state or code, the browser sheet returns an error to its caller.
+        error = urlencode({"error": "invalid_request", "error_description": SIGN_IN_EXPIRED})
+        location = f"{NATIVE_REDIRECT_URI}?{error}"
+    elif settings.web_app_dir is not None:
+        # The web callback already explains an expired flow when app state is missing.
+        location = "/auth"
+    else:
+        return pages.start_again()
+    return RedirectResponse(
+        location,
+        status_code=302,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
 @router.get("/oauth/authorize", dependencies=[rate_limited(rate_limits.LOGIN, answer="page")])
 async def authorize(
     request: Request,
@@ -151,7 +169,8 @@ async def authorize(
     request.session.clear()
     request.session[AUTHORIZE] = [[name, value] for name, value in call.query]
     try:
-        return await providers.start(request, config)
+        state = native_return_state(keys) if client_id != WEB_CLIENT_ID else None
+        return await providers.start(request, config, state=state)
     except ProviderError as error:
         location = await server.refuse(database, call, "temporarily_unavailable", str(error))
         return _back_to_app(location)
@@ -169,11 +188,11 @@ async def callback(
 ) -> Response:
     query = request.session.get(AUTHORIZE)
     if not isinstance(query, list):
-        return pages.start_again()
+        return _restart_sign_in(request, settings, keys)
     call = _stored_authorization(settings.base_url, query)  # pyright: ignore[reportUnknownArgumentType]
     params = dict(call.query)
     if params.get(LOGIN_METHOD) != kind:
-        return pages.start_again()
+        return _restart_sign_in(request, settings, keys)
     setup_code = params.get(SETUP_CODE)
     if setup_code is not None:
         location = await _finish_setup(
@@ -182,7 +201,7 @@ async def callback(
     else:
         config = await provider_config(database, keys, kind)
         if config is None:
-            return pages.start_again()
+            return _restart_sign_in(request, settings, keys)
         try:
             identity = await providers.finish(request, config)
             async with database.system_session() as db:
