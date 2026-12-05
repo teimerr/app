@@ -7,14 +7,13 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 
+import { pushStatusQuery } from '@/lib/account';
 import { AuthProvider, useSession } from '@/lib/auth';
 import { reportErrorsFor, stopReportingErrors, withErrorBoundary } from '@/lib/error-reporting';
-import { KEYS } from '@/lib/keys';
 import { useLiveUpdates } from '@/lib/live';
 import { watchConnectivity } from '@/lib/online';
-import { registerForPush } from '@/lib/push';
-import type { Session } from '@/lib/session';
 import { useServerCheck } from '@/lib/server-info';
+import type { Session } from '@/lib/session';
 import { NAV_THEME, useColors } from '@/lib/theme';
 
 function RootLayout() {
@@ -44,12 +43,7 @@ function SignedInWork() {
 function SessionWork({ session }: { session: Session }) {
   useLiveUpdates(session);
   // Registers this device for notifications on every start: tokens can change.
-  useQuery({
-    queryKey: KEYS.pushStatus,
-    queryFn: () => registerForPush(session.api),
-    staleTime: Infinity,
-    meta: { persist: false },
-  });
+  useQuery(pushStatusQuery(session.api));
   const check = useServerCheck(session.server);
   const reporting = check.data?.ok === true ? check.data.info.app_error_reporting : null;
   const dsn = reporting?.sentry_dsn;

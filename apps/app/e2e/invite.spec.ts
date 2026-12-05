@@ -6,14 +6,14 @@ test('an invite link lets one new person create an account', async ({ page, brow
 
   await page.goto(`/invite?code=${code}`);
   await expect(page.getByRole('heading', { level: 1, name: 'You’re invited to Teimerr' })).toBeVisible();
-  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseGoogleAccount(page, newAccount());
   await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
 
   // The same link, for a second person, in a browser of their own.
   const other = await anotherDevice(browser);
   await other.goto(`/invite?code=${code}`);
-  await other.getByRole('button', { name: 'Continue with Google' }).click();
+  await other.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseGoogleAccount(other, newAccount());
   await expect(other).toHaveURL(new RegExp(`/invite\\?code=${code}$`));
   await expect(other.getByRole('alert')).toHaveText(/has been used, has expired, or was revoked/);
@@ -25,7 +25,7 @@ test('the invite stays in the browser', async ({ page }) => {
 
   await page.goto(`/invite?code=${code}`);
 
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
   await expect(page.locator('a[href^="teimerr:"]')).toHaveCount(0);
 });
 

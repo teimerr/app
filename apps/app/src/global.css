@@ -4,49 +4,55 @@
 @tailwind utilities;
 
 :root {
-  --background: 255 255 255;
-  --foreground: 28 28 30;
-  --card: 255 255 255;
-  --card-foreground: 28 28 30;
-  --popover: 255 255 255;
-  --popover-foreground: 28 28 30;
-  --primary: 28 28 30;
-  --primary-foreground: 250 250 250;
-  --secondary: 242 242 247;
-  --secondary-foreground: 28 28 30;
-  --muted: 242 242 247;
-  --muted-foreground: 108 108 112;
-  --accent: 242 242 247;
-  --accent-foreground: 28 28 30;
-  --destructive: 196 0 26;
+  --background: 250 250 250;
+  --foreground: 25 25 25;
+  --card: 239 239 239;
+  --card-foreground: 25 25 25;
+  --popover: 239 239 239;
+  --popover-foreground: 25 25 25;
+  --primary: 53 53 53;
+  --primary-foreground: 255 255 255;
+  --secondary: 239 239 239;
+  --secondary-foreground: 25 25 25;
+  --muted: 239 239 239;
+  --muted-foreground: 80 80 80;
+  --accent: 232 232 232;
+  --accent-foreground: 25 25 25;
+  --destructive: 186 26 26;
   --destructive-foreground: 255 255 255;
+  --destructive-container: 255 218 214;
+  --destructive-container-foreground: 65 0 2;
   --border: 229 229 234;
-  --input: 209 209 214;
-  --ring: 142 142 147;
+  --input: 146 146 152;
+  --ring: 53 53 53;
+  --scrim: 0 0 0;
   --radius: 0.625rem;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: 0 0 0;
-    --foreground: 242 242 247;
-    --card: 28 28 30;
-    --card-foreground: 242 242 247;
-    --popover: 28 28 30;
-    --popover-foreground: 242 242 247;
-    --primary: 242 242 247;
-    --primary-foreground: 28 28 30;
-    --secondary: 44 44 46;
-    --secondary-foreground: 242 242 247;
-    --muted: 44 44 46;
-    --muted-foreground: 152 152 159;
-    --accent: 44 44 46;
-    --accent-foreground: 242 242 247;
-    --destructive: 255 105 97;
-    --destructive-foreground: 0 0 0;
-    --border: 56 56 58;
-    --input: 72 72 74;
-    --ring: 142 142 147;
+    --background: 19 19 19;
+    --foreground: 237 237 237;
+    --card: 32 32 32;
+    --card-foreground: 237 237 237;
+    --popover: 32 32 32;
+    --popover-foreground: 237 237 237;
+    --primary: 237 237 237;
+    --primary-foreground: 32 32 32;
+    --secondary: 32 32 32;
+    --secondary-foreground: 237 237 237;
+    --muted: 32 32 32;
+    --muted-foreground: 200 200 200;
+    --accent: 53 53 53;
+    --accent-foreground: 237 237 237;
+    --destructive: 255 180 171;
+    --destructive-foreground: 105 0 5;
+    --destructive-container: 147 0 10;
+    --destructive-container-foreground: 255 218 214;
+    --border: 51 51 54;
+    --input: 129 129 134;
+    --ring: 237 237 237;
+    --scrim: 0 0 0;
   }
 }
 

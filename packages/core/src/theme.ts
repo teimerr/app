@@ -11,7 +11,7 @@ import tokens from './theme.json';
  *
  * The names are those of React Native Reusables (shadcn/ui): `foreground` is
  * the text on `background`, `mutedForeground` secondary text, and so on.
- * The values are placeholders until the app gets its design.
+ * The values use the Material 3 surface, text, action and error roles.
  */
 export type ColorScheme = 'light' | 'dark';
 
@@ -35,9 +35,12 @@ export type Colors = {
   accentForeground: string;
   destructive: string;
   destructiveForeground: string;
+  destructiveContainer: string;
+  destructiveContainerForeground: string;
   border: string;
   input: string;
   ring: string;
+  scrim: string;
 };
 
 export const colors: Record<ColorScheme, Colors> = tokens.colors;

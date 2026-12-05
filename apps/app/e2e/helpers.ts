@@ -18,8 +18,8 @@ export function newAccount(): string {
 
 /** Sign in at the fake Google's account chooser, as Google's own page would. */
 export async function chooseGoogleAccount(page: Page, account: string): Promise<void> {
-  await expect(page.getByRole('heading', { name: 'Choose an account' })).toBeVisible();
-  await page.getByLabel('Account').fill(account);
+  await expect(page.getByRole('heading', { name: 'Choose a test account' })).toBeVisible();
+  await page.getByLabel('Test account').fill(account);
   await page.getByRole('button', { name: 'Continue' }).click();
 }
 
@@ -39,7 +39,7 @@ export async function newSetupCode(request: APIRequestContext): Promise<string> 
 export async function signUp(page: Page, account = newAccount()): Promise<string> {
   const { code } = await newInvite(page.request);
   await page.goto(`/invite?code=${code}`);
-  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseGoogleAccount(page, account);
   await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
   return account;
@@ -48,7 +48,7 @@ export async function signUp(page: Page, account = newAccount()): Promise<string
 /** Someone with an account signs in again from the sign-in screen. */
 export async function signIn(page: Page, account: string): Promise<void> {
   await page.goto('/sign-in');
-  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseGoogleAccount(page, account);
   await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
 }

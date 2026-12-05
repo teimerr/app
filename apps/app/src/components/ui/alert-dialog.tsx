@@ -4,7 +4,7 @@ import { TextClassContext } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
 import * as AlertDialogPrimitive from '@rn-primitives/alert-dialog';
 import * as React from 'react';
-import { Platform, View, type ViewProps } from 'react-native';
+import { KeyboardAvoidingView, Platform, View, type ViewProps } from 'react-native';
 import { FadeIn, FadeOut, ReduceMotion } from 'react-native-reanimated';
 import { FullWindowOverlay as RNFullWindowOverlay } from 'react-native-screens';
 
@@ -27,7 +27,7 @@ function AlertDialogOverlay({
     <FullWindowOverlay>
       <AlertDialogPrimitive.Overlay
         className={cn(
-          'absolute bottom-0 left-0 right-0 top-0 z-50 flex items-center justify-center bg-background/80 p-2',
+          'absolute inset-0 z-50 flex items-center justify-center bg-scrim/45 p-4',
           Platform.select({
             web: 'animate-in fade-in-0 fixed',
           }),
@@ -47,25 +47,37 @@ function AlertDialogOverlay({
 }
 
 function AlertDialogContent({
+  avoidKeyboard = false,
   className,
   portalHost,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
+  avoidKeyboard?: boolean;
     portalHost?: string;
   }) {
+  const content = (
+    <AlertDialogPrimitive.Content
+      className={cn(
+        'bg-popover z-50 flex w-full max-w-[416px] flex-col gap-4 rounded-[28px] p-6',
+        Platform.select({
+          web: 'animate-in fade-in-0 zoom-in-95 duration-200',
+        }),
+        className
+      )}
+      {...props}
+    />
+  );
   return (
     <AlertDialogPortal hostName={portalHost}>
       <AlertDialogOverlay>
-        <AlertDialogPrimitive.Content
-          className={cn(
-            'bg-background border-border z-50 flex w-full max-w-[calc(100%-2rem)] flex-col gap-4 rounded-lg border p-6 shadow-lg shadow-foreground/5 sm:max-w-lg',
-            Platform.select({
-              web: 'animate-in fade-in-0 zoom-in-95 duration-200',
-            }),
-            className
-          )}
-          {...props}
-        />
+        {avoidKeyboard && Platform.OS === 'ios' ? (
+          <KeyboardAvoidingView
+            className="w-full flex-1 items-center justify-center"
+            behavior="padding"
+          >
+            {content}
+          </KeyboardAvoidingView>
+        ) : content}
       </AlertDialogOverlay>
     </AlertDialogPortal>
   );
@@ -73,7 +85,7 @@ function AlertDialogContent({
 
 function AlertDialogHeader({ className, ...props }: ViewProps) {
   return (
-    <TextClassContext.Provider value="text-center sm:text-left">
+    <TextClassContext.Provider value="text-left">
       <View className={cn('flex flex-col gap-2', className)} {...props} />
     </TextClassContext.Provider>
   );
@@ -82,7 +94,7 @@ function AlertDialogHeader({ className, ...props }: ViewProps) {
 function AlertDialogFooter({ className, ...props }: ViewProps) {
   return (
     <View
-      className={cn('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
+      className={cn('flex-row flex-wrap justify-center gap-3', className)}
       {...props}
     />
   );
@@ -94,7 +106,7 @@ function AlertDialogTitle({
 }: React.ComponentProps<typeof AlertDialogPrimitive.Title>) {
   return (
     <AlertDialogPrimitive.Title
-      className={cn('text-foreground text-lg font-semibold', className)}
+      className={cn('text-popover-foreground text-lg font-medium', className)}
       {...props}
     />
   );
@@ -106,7 +118,7 @@ function AlertDialogDescription({
 }: React.ComponentProps<typeof AlertDialogPrimitive.Description>) {
   return (
     <AlertDialogPrimitive.Description
-      className={cn('text-muted-foreground text-sm', className)}
+      className={cn('text-popover-foreground text-base', className)}
       {...props}
     />
   );
@@ -117,20 +129,24 @@ function AlertDialogAction({
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action>) {
   return (
-    <TextClassContext.Provider value={buttonTextVariants({ className })}>
-      <AlertDialogPrimitive.Action className={cn(buttonVariants(), className)} {...props} />
+    <TextClassContext.Provider value={buttonTextVariants({ variant: 'danger' })}>
+      <AlertDialogPrimitive.Action
+        className={cn(buttonVariants({ variant: 'danger', disabled: props.disabled === true }), className)}
+        {...props}
+      />
     </TextClassContext.Provider>
   );
 }
 
 function AlertDialogCancel({
   className,
+  variant = 'ghost',
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Cancel>) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> & { variant?: 'ghost' | 'default' }) {
   return (
-    <TextClassContext.Provider value={buttonTextVariants({ className, variant: 'outline' })}>
+    <TextClassContext.Provider value={buttonTextVariants({ variant })}>
       <AlertDialogPrimitive.Cancel
-        className={cn(buttonVariants({ variant: 'outline' }), className)}
+        className={cn(buttonVariants({ variant, disabled: props.disabled === true }), className)}
         {...props}
       />
     </TextClassContext.Provider>

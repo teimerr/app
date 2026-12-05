@@ -2,11 +2,13 @@ import { anotherDevice, expect, failedRequest, test } from './fixtures';
 import { chooseGoogleAccount, newAccount, signIn, signUp } from './helpers';
 
 test('the account lists this device', async ({ page }) => {
-  await signUp(page);
+  const account = await signUp(page);
 
   await page.goto('/account');
 
   await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Server' }).getByText('localhost:8082', { exact: true })).toBeVisible();
+  await expect(page.getByText(`${account}@example.com · Member`, { exact: true })).toBeVisible();
   const devices = page.getByRole('list', { name: 'Signed-in devices' });
   await expect(devices.getByRole('listitem')).toHaveCount(1);
   await expect(devices.getByText('This device')).toBeVisible();
@@ -50,15 +52,23 @@ test('deleting the account removes it, after a confirmation', async ({ page }) =
   const account = await signUp(page);
   await page.goto('/account');
 
-  await page.getByRole('button', { name: 'Delete account…' }).click();
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  const trigger = page.getByRole('main').getByRole('button', { name: 'Delete account', exact: true });
+  const red = await trigger.getByText('Delete account', { exact: true })
+    .evaluate((label) => getComputedStyle(label).color);
+  await trigger.click();
+  const dialog = page.getByRole('alertdialog', { name: 'Delete your account?' });
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  const confirm = dialog.getByRole('button', { name: 'Delete account', exact: true });
+  await expect(confirm.getByText('Delete account', { exact: true })).toHaveCSS('color', red);
+  await expect(confirm.locator('..')).toHaveCSS('justify-content', 'center');
+  await cancel.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible();
-  await page.getByRole('button', { name: 'Delete account…' }).click();
-  await page.getByRole('button', { name: 'Delete account', exact: true }).click();
+  await trigger.click();
+  await confirm.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Teimerr' })).toBeVisible();
 
   // The same Google account is a stranger now, and this server is invite-only.
-  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseGoogleAccount(page, account);
   await expect(page.getByRole('alert')).toHaveText(/invite-only/);
 });

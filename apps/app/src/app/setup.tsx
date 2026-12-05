@@ -2,12 +2,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 
+import { CopyValue } from '@/components/copy-value';
 import { Field } from '@/components/field';
+import { LoginButton } from '@/components/login-buttons';
 import { Notice } from '@/components/notice';
 import { Screen } from '@/components/screen';
+import { ServerCard } from '@/components/server-card';
 import { Spinner } from '@/components/spinner';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/lib/auth';
 import { messageFor } from '@/lib/errors';
@@ -21,7 +23,6 @@ import {
   useCarriedCode,
   type SetupProgress,
 } from '@/lib/setup';
-import { shareLink } from '@/lib/share';
 
 /**
  * /setup: add or change the server's login provider (decisions 0005, 0015).
@@ -37,10 +38,10 @@ import { shareLink } from '@/lib/share';
 export default function Setup() {
   if (Platform.OS !== 'web') {
     return (
-      <Screen title="Set up a server">
+      <Screen title="Set up a server" back={{ href: '/sign-in', label: 'Sign in' }}>
         <Text>
           Setup runs in a browser. Open your server’s address followed by /setup, for example
-          https://tasks.example.org/setup.
+          tasks.example.org/setup.
         </Text>
       </Screen>
     );
@@ -50,6 +51,7 @@ export default function Setup() {
 
 function WebSetup() {
   const server = webServer();
+  const { state } = useAuth();
   const api = setupApi(server);
   const params = useLocalSearchParams<{ code?: string }>();
   // A code in the address (an admin's link) starts setup over. It is taken
@@ -77,7 +79,15 @@ function WebSetup() {
   };
 
   return (
-    <Screen title="Set up this server">
+    <Screen
+      title="Set up this server"
+      back={
+        state.status === 'signed-in'
+          ? { href: '/account', label: 'Account' }
+          : { href: '/sign-in', label: 'Sign in' }
+      }
+    >
+      <ServerCard server={server} />
       {shownError !== null ? <Notice tone="error">{shownError}</Notice> : null}
       {progress === null ? (
         <CodeStep
@@ -123,9 +133,9 @@ function CodeStep({ code, onChange, enter }: { code: string; onChange: (code: st
   };
   return (
     <View className="gap-4">
-      <Text className="text-muted-foreground">
-        A new server writes a setup code to its log when it starts. On a running server,
-        `teimerr setup-code` prints a new one.
+      <Text>
+        A new server writes a setup code to its log when it starts. On a running server,{' '}
+        <Text className="font-medium">teimerr setup-code</Text> prints a new one.
       </Text>
       <Field
         label="Setup code"
@@ -142,7 +152,7 @@ function CodeStep({ code, onChange, enter }: { code: string; onChange: (code: st
         autoComplete="off"
         spellCheck={false}
       />
-      <Button disabled={busy} onPress={() => void submit()}>
+      <Button className="self-center" disabled={busy} onPress={() => void submit()}>
         {busy ? <Spinner tone="primaryForeground" label="Checking the code…" /> : null}
         <Text>Check code</Text>
       </Button>
@@ -168,7 +178,6 @@ function ProviderStep({
   const [clientId, setClientId] = useState(progress.clientId);
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
   const [missing, setMissing] = useState(false);
 
   if (provider === undefined) {
@@ -199,33 +208,12 @@ function ProviderStep({
 
   return (
     <View className="gap-4">
-      <Text className="text-muted-foreground">
+      <Text>
         {progress.info.purpose === 'admin'
-          ? 'Enter the new Google client. Signing in with it here saves it; nobody’s account changes.'
+          ? 'Enter the new Google client. Signing in with it here saves it. Nobody’s account changes.'
           : 'In your Google Cloud project, create an OAuth client of type “Web application” and add this redirect URI to it.'}
       </Text>
-      <View className="gap-2">
-        <Label nativeID="redirect-uri">Redirect URI</Label>
-        <View className="border-border bg-muted flex-row items-center gap-2 rounded-md border px-3 py-2">
-          <Text selectable aria-labelledby="redirect-uri" className="min-w-0 flex-1 break-all text-sm">
-            {provider.redirect_uri}
-          </Text>
-          <Button
-            variant="ghost"
-            size="sm"
-            onPress={() =>
-              void shareLink(provider.redirect_uri).then((how) =>
-                setCopied(how === 'failed' ? 'failed' : 'copied'),
-              )
-            }
-          >
-            <Text>{copied === 'copied' ? 'Copied' : 'Copy'}</Text>
-          </Button>
-        </View>
-        {copied === 'failed' ? (
-          <Notice>This browser won’t copy here. Select the address above and copy it.</Notice>
-        ) : null}
-      </View>
+      <CopyValue label="Redirect URI" value={provider.redirect_uri} action="Copy" />
       <Field
         label="Client ID"
         error={missing && clientId.trim() === '' ? 'Enter the client ID.' : null}
@@ -249,11 +237,9 @@ function ProviderStep({
         autoComplete="off"
         spellCheck={false}
       />
-      <Button disabled={busy} onPress={() => void test()}>
-        {busy ? <Spinner tone="primaryForeground" label="Opening Google…" /> : null}
-        <Text>Sign in with Google to test it</Text>
-      </Button>
-      <Button variant="link" onPress={onStartOver}>
+      {progress.info.purpose !== 'admin' ? <Text>Sign in to test the client and finish setup.</Text> : null}
+      <LoginButton method={provider.kind} disabled={busy} busy={busy} onPress={() => void test()} />
+      <Button variant="ghost" className="self-center" onPress={onStartOver}>
         <Text>Use another setup code</Text>
       </Button>
     </View>

@@ -47,8 +47,8 @@ export default function Auth() {
   }, [finishWebSignIn, params]);
 
   return (
-    <Screen title="Signing in…">
-      <Spinner label="Signing in…" />
+    <Screen title="Signing in…" centered>
+      <Spinner label="Signing in…" size="large" />
     </Screen>
   );
 }

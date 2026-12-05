@@ -53,7 +53,7 @@ export async function checkServer(server: string): Promise<ServerCheck> {
   if (methods.length === 0) {
     return {
       ok: false,
-      problem: `This server isn’t set up yet. Its admin finishes setup at ${server}/setup.`,
+      problem: 'This server isn’t set up yet. Its administrator can finish setup.',
     };
   }
   return { ok: true, server, info, methods };

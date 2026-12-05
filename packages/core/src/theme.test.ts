@@ -24,9 +24,12 @@ const NAMES: (keyof Colors)[] = [
   'accentForeground',
   'destructive',
   'destructiveForeground',
+  'destructiveContainer',
+  'destructiveContainerForeground',
   'border',
   'input',
   'ring',
+  'scrim',
 ];
 
 it('sets every color for light and dark, as #rrggbb', () => {

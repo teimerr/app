@@ -1,5 +1,6 @@
-import { expect, failedRequest, test } from './fixtures';
-import { chooseGoogleAccount, newAccount, newSetupCode } from './helpers';
+import type { Invite } from '../src/lib/api';
+import { anotherDevice, expect, failedRequest, test } from './fixtures';
+import { chooseGoogleAccount, newAccount, newInvite, newSetupCode } from './helpers';
 
 // The e2e server's fake Google accepts this client (FakeGoogle in support.py).
 const CLIENT_ID = 'fake-client.apps.googleusercontent.com';
@@ -14,7 +15,7 @@ test('setup saves a provider only after a test sign-in, then signs its admin in'
   await expect(page.getByText('http://localhost:8082/oauth/callback/google')).toBeVisible();
   await page.getByLabel('Client ID').fill(CLIENT_ID);
   await page.getByLabel('Client secret').fill('a typo');
-  await page.getByRole('button', { name: 'Sign in with Google to test it' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   const admin = newAccount();
   await chooseGoogleAccount(page, admin);
 
@@ -22,42 +23,144 @@ test('setup saves a provider only after a test sign-in, then signs its admin in'
   await expect(page.getByRole('alert')).toHaveText(/didn't work, so nothing was saved/);
   await expect(page.getByLabel('Client ID')).toHaveValue(CLIENT_ID);
   await page.getByLabel('Client secret').fill(CLIENT_SECRET);
-  await page.getByRole('button', { name: 'Sign in with Google to test it' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseGoogleAccount(page, admin);
 
   await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
   await page.goto('/account');
-  await expect(page.getByText(/· admin$/)).toBeVisible();
+  await expect(page.getByText(`${admin}@example.com · Administrator`, { exact: true })).toBeVisible();
 });
 
-test('an admin invites someone and opens setup to change the provider', async ({ page, request }) => {
-  const code = await newSetupCode(request);
-  await page.goto(`/setup?code=${code}`);
-  // The code is taken out of the address so it doesn't stay in the history.
-  await expect(page).toHaveURL('/setup');
-  await expect(page.getByLabel('Setup code')).toHaveValue(code);
-  await page.getByRole('button', { name: 'Check code' }).click();
-  await page.getByLabel('Client ID').fill(CLIENT_ID);
-  await page.getByLabel('Client secret').fill(CLIENT_SECRET);
-  await page.getByRole('button', { name: 'Sign in with Google to test it' }).click();
-  await chooseGoogleAccount(page, newAccount());
-  await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
+test.describe('invite management', () => {
+  test('an admin manages pending and accepted invites and opens setup', async ({ page, request, browser }) => {
+    const code = await newSetupCode(request);
+    await page.goto(`/setup?code=${code}`);
+    // The code is taken out of the address so it doesn't stay in the history.
+    await expect(page).toHaveURL('/setup');
+    await expect(page.getByLabel('Setup code')).toHaveValue(code);
+    await page.getByRole('button', { name: 'Check code' }).click();
+    await page.getByLabel('Client ID').fill(CLIENT_ID);
+    await page.getByLabel('Client secret').fill(CLIENT_SECRET);
+    await page.getByRole('button', { name: 'Sign in with Google' }).click();
+    await chooseGoogleAccount(page, newAccount());
+    await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
 
-  await page.goto('/account');
-  // Invites belong to the server, so other tests' invites show here too.
-  const invitee = `${newAccount()}@example.com`;
-  await page.getByLabel('Email (optional)').fill(invitee);
-  await page.getByRole('button', { name: 'Create invite link' }).click();
-  await expect(page.getByLabel('Invite link')).toHaveText(/^http:\/\/localhost:8082\/invite\?code=/);
-  const invite = page.getByRole('list', { name: 'Open invites' }).getByRole('listitem').filter({ hasText: invitee });
-  await expect(invite).toHaveCount(1);
-  await invite.getByRole('button', { name: /^Revoke/ }).click();
-  await expect(invite).toHaveCount(0);
+    await newInvite(request);
+    await page.goto('/account');
+    const openInvite = page.getByRole('button', { name: 'Create invite link' });
+    const form = page.getByRole('dialog', { name: 'Create invite link' });
+    const result = page.getByRole('dialog', { name: 'Invite link created' });
+    const people = page.getByRole('list', { name: 'Invited users' });
+    const duplicateMessage = 'This email already has a pending or accepted invite.';
+    let createRequests = 0;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/admin/invites') {
+        createRequests += 1;
+      }
+    });
+    await expect(page.getByText('Invite someone to create an account with a one-time link.')).toBeVisible();
+    await expect(page.getByLabel('Email address')).toHaveCount(0);
+    await openInvite.click();
+    const submit = form.getByRole('button', { name: 'Create invite link' });
+    const email = form.getByRole('textbox', { name: 'Email address' });
+    await expect(email).toHaveAttribute('aria-required', 'true');
+    await expect(submit).toBeDisabled();
+    await email.fill('not-an-email');
+    await submit.click();
+    await expect(form.getByRole('alert')).toHaveText('Enter a valid email address.');
 
-  await page.getByRole('button', { name: 'Change login provider' }).click();
-  await expect(page).toHaveURL('/setup');
-  await page.getByRole('button', { name: 'Check code' }).click();
-  await expect(page.getByText(/nobody’s account changes/)).toBeVisible();
+    const account = newAccount();
+    const address = `${account}@example.com`;
+    await email.fill(address);
+    await submit.click();
+    const link = result.getByLabel('Invite link');
+    const done = result.getByRole('button', { name: 'Done' });
+    await expect(link).toHaveText(/^http:\/\/localhost:8082\/invite\?code=/);
+    await expect(result.getByText('Invite link', { exact: true })).toHaveCount(0);
+    await expect(link.locator('..')).toHaveCSS('border-top-width', '1px');
+    await expect(done).toHaveClass(/(?:^|\s)bg-primary(?:\s|$)/);
+    await expect(result.getByRole('list')).toHaveCount(0);
+    const inviteUrl = await link.textContent();
+    await done.click();
+    await expect(page.getByLabel('Invite link')).toHaveCount(0);
+    const invite = people.getByRole('listitem').filter({ hasText: address });
+    await expect(invite.getByText(/^Pending until /)).toBeVisible();
+    await expect(page.getByText('Anyone with the link')).toHaveCount(0);
+
+    await openInvite.click();
+    await expect(email).toHaveValue('');
+    await expect(form.getByLabel('Invite link')).toHaveCount(0);
+    await email.fill(address.toUpperCase());
+    await submit.click();
+    await expect(form.getByRole('alert')).toHaveText(duplicateMessage);
+    await expect(result).toHaveCount(0);
+    expect(createRequests).toBe(1);
+    const otherAddress = `${newAccount()}@example.com`;
+    await email.fill(otherAddress);
+    await email.press('Enter');
+    await result.getByRole('button', { name: 'Done' }).click();
+    const pending = people.getByRole('listitem').filter({ hasText: otherAddress });
+    await pending.getByRole('button', { name: /^Revoke/ }).click();
+    await expect(pending).toHaveCount(0);
+
+    const guest = await anotherDevice(browser);
+    const codeParam = new URL(inviteUrl ?? '').searchParams.get('code');
+    await guest.goto(`/invite?code=${codeParam}`);
+    await guest.getByRole('button', { name: 'Sign in with Google' }).click();
+    await chooseGoogleAccount(guest, account);
+    await expect(guest.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
+    await guest.close();
+
+    const clockStart = new Date();
+    const expiresIn = 60_000;
+    await page.clock.install({ time: clockStart });
+    const expired = {
+      id: '00000000-0000-4000-8000-000000000001',
+      created_by: '00000000-0000-4000-8000-000000000002',
+      created_at: '2000-01-01T00:00:00Z',
+      expires_at: '2000-01-08T00:00:00Z',
+      email: 'expired@example.com',
+      used_at: null,
+    } satisfies Invite;
+    const expiresSoon = {
+      ...expired,
+      id: '00000000-0000-4000-8000-000000000003',
+      email: 'expires-soon@example.com',
+      expires_at: new Date(clockStart.getTime() + expiresIn).toISOString(),
+    };
+    await page.route('**/api/v1/admin/invites', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.fallback();
+        return;
+      }
+      const response = await route.fetch();
+      const records = await response.json() as Invite[];
+      await route.fulfill({
+        response,
+        json: [...records, expired, expiresSoon],
+      });
+    });
+    await page.reload();
+    await expect(invite.getByText(/^Accepted /)).toBeVisible();
+    await expect(invite.getByRole('button', { name: /^Revoke/ })).toHaveCount(0);
+    await expect(people.getByText(expired.email, { exact: true })).toHaveCount(0);
+    const expiringInvite = people.getByText(expiresSoon.email, { exact: true });
+    await expect(expiringInvite).toBeVisible();
+    await page.clock.fastForward(expiresIn);
+    await expect(expiringInvite).toHaveCount(0);
+    await openInvite.click();
+    await email.fill(address);
+    await submit.click();
+    await expect(form.getByRole('alert')).toHaveText(duplicateMessage);
+    expect(createRequests).toBe(2);
+    await form.getByRole('button', { name: 'Cancel' }).click();
+    await expect(invite).toHaveCount(1);
+
+    await page.getByRole('button', { name: 'Change login provider' }).click();
+    await expect(page).toHaveURL('/setup');
+    await page.getByRole('button', { name: 'Check code' }).click();
+    await expect(page.getByText(/nobody’s account changes/i)).toBeVisible();
+  });
 });
 
 test.describe('a wrong setup code', () => {

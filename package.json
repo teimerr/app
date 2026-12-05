@@ -7,6 +7,7 @@
     "node": "^24.3.0 || >=26"
   },
   "scripts": {
+    "dev": "docker compose up -d --wait db && uv run --locked python apps/server/tests/e2e_server.py --dev",
     "lint": "eslint . --max-warnings 0 && node scripts/check-lint-coverage.mjs",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",

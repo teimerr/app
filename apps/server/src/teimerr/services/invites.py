@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import structlog
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teimerr.db.database import rows_affected
@@ -18,8 +18,13 @@ from teimerr.db.models import Invite
 from teimerr.services.tokens import hash_secret, new_secret
 
 INVITE_LIFETIME = timedelta(days=7)
+_INVITE_LOCK_SEED = 0x7465_696D_494E_5654  # "teimINVT"
 
 log = structlog.stdlib.get_logger(__name__)
+
+
+class EmailAlreadyInvitedError(Exception):
+    """A pending or accepted invitation already exists for this email."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +52,8 @@ async def create_invite(
     db: AsyncSession, *, created_by: UUID, email: str | None
 ) -> tuple[InviteInfo, str]:
     """A new invite and its code, which is shown once and stored only as a hash."""
+    if email is not None:
+        await _require_uninvited(db, email)
     code = new_secret()
     invite = Invite(
         created_by=created_by,
@@ -58,6 +65,25 @@ async def create_invite(
     await db.flush()
     log.info("invite_created", invite_id=invite.id)
     return _info(invite), code
+
+
+async def _require_uninvited(db: AsyncSession, email: str) -> None:
+    # Use Unicode case folding as on redemption. Serialize concurrent creates
+    # for this address, then read the invites with a fresh transaction snapshot.
+    address = func.casefold(literal(email).collate("pg_unicode_fast"))
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(address, _INVITE_LOCK_SEED)))
+    )
+    existing = await db.scalar(
+        select(Invite.id)
+        .where(
+            func.casefold(Invite.email.collate("pg_unicode_fast")) == address,
+            or_(Invite.used_at.is_not(None), Invite.expires_at > func.now()),
+        )
+        .limit(1)
+    )
+    if existing is not None:
+        raise EmailAlreadyInvitedError
 
 
 async def list_invites(db: AsyncSession) -> list[InviteInfo]:
