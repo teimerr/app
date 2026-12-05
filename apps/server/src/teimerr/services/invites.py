@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teimerr.db.database import rows_affected
-from teimerr.db.models import Invite
+from teimerr.db.models import Invite, User
 from teimerr.services.tokens import hash_secret, new_secret
 
 INVITE_LIFETIME = timedelta(days=7)
@@ -25,6 +25,10 @@ log = structlog.stdlib.get_logger(__name__)
 
 class EmailAlreadyInvitedError(Exception):
     """A pending or accepted invitation already exists for this email."""
+
+
+class OwnEmailError(Exception):
+    """The admin made the invite out to their own account's email address."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +57,7 @@ async def create_invite(
 ) -> tuple[InviteInfo, str]:
     """A new invite and its code, which is shown once and stored only as a hash."""
     if email is not None:
+        await _require_someone_else(db, created_by, email)
         await _require_uninvited(db, email)
     code = new_secret()
     invite = Invite(
@@ -65,6 +70,13 @@ async def create_invite(
     await db.flush()
     log.info("invite_created", invite_id=invite.id)
     return _info(invite), code
+
+
+async def _require_someone_else(db: AsyncSession, created_by: UUID, email: str) -> None:
+    # Case-folded as on redemption, which compares the login's email the same way.
+    own = await db.scalar(select(User.email).where(User.id == created_by))
+    if own is not None and own.casefold() == email.casefold():
+        raise OwnEmailError
 
 
 async def _require_uninvited(db: AsyncSession, email: str) -> None:

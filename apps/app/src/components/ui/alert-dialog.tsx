@@ -1,4 +1,4 @@
-import { buttonTextVariants, buttonVariants } from '@/components/ui/button';
+import { buttonLoading, buttonVariants, type Loading } from '@/components/ui/button';
 import { NativeOnlyAnimatedView } from '@/components/ui/native-only-animated-view';
 import { TextClassContext } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
@@ -126,14 +126,24 @@ function AlertDialogDescription({
 
 function AlertDialogAction({
   className,
+  disabled,
+  loading,
+  children,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Action>) {
+}: Omit<React.ComponentProps<typeof AlertDialogPrimitive.Action>, 'children'> &
+  Loading & { children?: React.ReactNode }) {
+  const state = buttonLoading('danger', loading, disabled);
   return (
-    <TextClassContext.Provider value={buttonTextVariants({ variant: 'danger' })}>
+    <TextClassContext.Provider value={state.textClass}>
       <AlertDialogPrimitive.Action
-        className={cn(buttonVariants({ variant: 'danger', disabled: props.disabled === true }), className)}
+        className={cn(buttonVariants({ variant: 'danger', disabled: state.disabled }), className)}
+        disabled={state.disabled}
+        aria-busy={state.busy}
         {...props}
-      />
+      >
+        {children}
+        {state.spinner}
+      </AlertDialogPrimitive.Action>
     </TextClassContext.Provider>
   );
 }
@@ -141,14 +151,24 @@ function AlertDialogAction({
 function AlertDialogCancel({
   className,
   variant = 'ghost',
+  disabled,
+  loading,
+  children,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> & { variant?: 'ghost' | 'default' }) {
+}: Omit<React.ComponentProps<typeof AlertDialogPrimitive.Cancel>, 'children'> &
+  Loading & { variant?: 'ghost' | 'default'; children?: React.ReactNode }) {
+  const state = buttonLoading(variant, loading, disabled);
   return (
-    <TextClassContext.Provider value={buttonTextVariants({ variant })}>
+    <TextClassContext.Provider value={state.textClass}>
       <AlertDialogPrimitive.Cancel
-        className={cn(buttonVariants({ variant, disabled: props.disabled === true }), className)}
+        className={cn(buttonVariants({ variant, disabled: state.disabled }), className)}
+        disabled={state.disabled}
+        aria-busy={state.busy}
         {...props}
-      />
+      >
+        {children}
+        {state.spinner}
+      </AlertDialogPrimitive.Cancel>
     </TextClassContext.Provider>
   );
 }

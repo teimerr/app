@@ -8,7 +8,6 @@ import { LoginButton } from '@/components/login-buttons';
 import { Notice } from '@/components/notice';
 import { Screen } from '@/components/screen';
 import { ServerCard } from '@/components/server-card';
-import { Spinner } from '@/components/spinner';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/lib/auth';
@@ -123,6 +122,8 @@ function CodeStep({ code, onChange, enter }: { code: string; onChange: (code: st
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const submit = async () => {
+    // Enter in the field submits too, and loading disables only the button.
+    if (busy) return;
     if (code.trim() === '') {
       setMissing(true);
       return;
@@ -152,8 +153,7 @@ function CodeStep({ code, onChange, enter }: { code: string; onChange: (code: st
         autoComplete="off"
         spellCheck={false}
       />
-      <Button className="self-center" disabled={busy} onPress={() => void submit()}>
-        {busy ? <Spinner tone="primaryForeground" label="Checking the code…" /> : null}
+      <Button className="self-center" loading={busy && 'Checking the code…'} onPress={() => void submit()}>
         <Text>Check code</Text>
       </Button>
     </View>
@@ -213,7 +213,7 @@ function ProviderStep({
           ? 'Enter the new Google client. Signing in with it here saves it. Nobody’s account changes.'
           : 'In your Google Cloud project, create an OAuth client of type “Web application” and add this redirect URI to it.'}
       </Text>
-      <CopyValue label="Redirect URI" value={provider.redirect_uri} action="Copy" />
+      <CopyValue label="Redirect URI" value={provider.redirect_uri} action={Platform.OS === 'web' ? 'Copy' : 'Share'} />
       <Field
         label="Client ID"
         error={missing && clientId.trim() === '' ? 'Enter the client ID.' : null}

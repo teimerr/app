@@ -2,7 +2,6 @@ import { loginMethodLabel, type LoginMethod } from '@teimerr/core';
 import { Image, useColorScheme, View } from 'react-native';
 
 import googleSignInArtwork from '@/assets/google-sign-in.json';
-import { Spinner } from '@/components/spinner';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
@@ -54,13 +53,11 @@ export function LoginButton({
         variant="ghost"
         className={cn('group h-11 w-[198px] max-w-full self-center p-0', busy && 'opacity-100')}
         aria-label="Sign in with Google"
-        aria-busy={busy}
         disabled={disabled}
+        loading={busy && 'Signing in…'}
         onPress={onPress}
       >
-        {busy ? (
-          <Spinner label="Signing in…" />
-        ) : (
+        {!busy ? (
           <Image
             source={{ uri: googleSignInArtwork[scheme] }}
             className="h-full w-full"
@@ -68,7 +65,7 @@ export function LoginButton({
             fadeDuration={0}
             aria-hidden
           />
-        )}
+        ) : null}
         {!disabled ? (
           <View
             className="absolute inset-0 rounded-full group-hover:bg-foreground/10 group-active:bg-foreground/15"
@@ -80,8 +77,7 @@ export function LoginButton({
     );
   }
   return (
-    <Button className="self-center" disabled={disabled} aria-busy={busy} onPress={onPress}>
-      {busy ? <Spinner tone="primaryForeground" label="Signing in…" /> : null}
+    <Button className="self-center" disabled={disabled} loading={busy && 'Signing in…'} onPress={onPress}>
       <Text>{loginMethodLabel(method)}</Text>
     </Button>
   );

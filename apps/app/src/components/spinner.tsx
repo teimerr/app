@@ -1,3 +1,4 @@
+import type { Colors } from '@teimerr/core';
 import { ActivityIndicator } from 'react-native';
 
 import { useColors } from '@/lib/theme';
@@ -8,7 +9,7 @@ export function Spinner({
   label = 'Loading…',
   size = 'small',
 }: {
-  tone?: 'foreground' | 'primaryForeground';
+  tone?: keyof Colors;
   label?: string;
   size?: 'small' | 'large';
 }) {

@@ -170,6 +170,21 @@ def test_admins_create_list_and_revoke_invites(
     assert replaced.status_code == 201
 
 
+def test_an_admin_cannot_invite_their_own_email(
+    client: TestClient, migrated_database_url: str, settings: Settings
+) -> None:
+    admin = _signed_in(migrated_database_url, settings, role="admin")
+    own_email = client.get("/api/v1/me", headers=admin.headers).json()["email"]
+
+    response = client.post(
+        "/api/v1/admin/invites", headers=admin.headers, json={"email": own_email.upper()}
+    )
+
+    assert response.status_code == 409
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["detail"] == "You can't invite your own email address."
+
+
 def test_an_invite_email_must_look_like_one(
     client: TestClient, migrated_database_url: str, settings: Settings
 ) -> None:
