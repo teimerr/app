@@ -31,7 +31,7 @@ export default function Tasks() {
 }
 
 function TaskList({ api }: { api: ApiClient }) {
-  const { tasks, waiting, error } = useTaskList(api);
+  const { tasks, error } = useTaskList(api);
   const online = useOnline();
   const setStatus = useSetTaskStatus();
   const failed = useFailedTaskChange();
@@ -54,7 +54,6 @@ function TaskList({ api }: { api: ApiClient }) {
     <TaskRow
       key={task.id}
       task={task}
-      waiting={waiting.has(task.id)}
       rowRef={(row) => {
         if (row) rows.current.set(task.id, row);
         else rows.current.delete(task.id);
@@ -185,13 +184,11 @@ function NewTask() {
 
 function TaskRow({
   task,
-  waiting,
   className,
   rowRef,
   onToggle,
 }: {
   task: Task;
-  waiting: boolean;
   className: string;
   rowRef: (row: RowView | null) => void;
   onToggle: () => void;
@@ -225,7 +222,6 @@ function TaskRow({
           <Text className={cn('break-words tracking-wide', done && 'text-muted-foreground line-through')}>
             {task.title}
           </Text>
-          {waiting ? <Text className="text-muted-foreground text-xs">Waiting to sync</Text> : null}
         </View>
       </Pressable>
     </View>
