@@ -70,6 +70,28 @@ test('the Google sign-in spinner replaces the artwork at full opacity', async ({
   await expect(page.getByRole('heading', { name: 'Choose a test account' })).toBeVisible();
 });
 
+test.describe('offline sign-in', () => {
+  test.use({ allowedBrowserErrors: [/net::ERR_INTERNET_DISCONNECTED/] });
+
+  test('a failed server check lets the user switch servers', async ({ page, context }) => {
+    await page.goto('/sign-in');
+    const google = page.getByRole('button', { name: 'Sign in with Google' });
+    await expect(google).toBeEnabled();
+    await page.clock.setFixedTime(Date.now() + 10 * 60_000);
+    await context.setOffline(true);
+
+    await google.click();
+
+    await expect(page.getByRole('alert')).toHaveText(/No Teimerr server answered/);
+    await page.getByRole('button', { name: /^Change server/ }).click();
+    await expect(page.getByRole('heading', { name: 'Connect to a different server' })).toBeVisible();
+    await page.getByRole('button', { name: 'Back to sign in' }).click();
+    await context.setOffline(false);
+    await expect(google).toBeEnabled();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+});
+
 for (const { address, destination } of [
   { address: 'tasks.example.org', destination: 'https://tasks.example.org/sign-in' },
   { address: 'localhost:8084', destination: 'http://localhost:8084/sign-in' },

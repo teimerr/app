@@ -35,7 +35,7 @@ export default function SignIn() {
 }
 
 /** Signs in to `server` with `method`, once its server-info allows it. */
-function useSignInTo() {
+function useSignInTo({ reportCheckError = false } = {}) {
   const { signIn } = useAuth();
   const [busy, setBusy] = useState<LoginMethod | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +45,8 @@ function useSignInTo() {
     try {
       const checked = await check();
       if (!checked.ok) {
-        setError(checked.problem);
+        // The server-info query shows its own failures on Cloud and web.
+        if (reportCheckError) setError(checked.problem);
       } else if (!checked.methods.includes(method)) {
         setError('This server no longer offers that way to sign in. Choose another.');
       } else {
@@ -182,7 +183,7 @@ function SelfHostedSignIn({ onBack }: { onBack: () => void }) {
   );
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState<ServerCheck | null>(null);
-  const { busy, error, start } = useSignInTo();
+  const { busy, error, start } = useSignInTo({ reportCheckError: true });
 
   const connect = async () => {
     if (address.trim() === '') {

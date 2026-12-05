@@ -6,6 +6,23 @@ import { chooseGoogleAccount, newAccount, newInvite, newSetupCode } from './help
 const CLIENT_ID = 'fake-client.apps.googleusercontent.com';
 const CLIENT_SECRET = 'fake-client-secret';
 
+test('an expired test sign-in returns to the provider setup step', async ({ page, request }) => {
+  const code = await newSetupCode(request);
+  await page.goto('/setup');
+  await page.getByLabel('Setup code').fill(code);
+  await page.getByRole('button', { name: 'Check code' }).click();
+  await page.getByLabel('Client ID').fill(CLIENT_ID);
+  await page.getByLabel('Client secret').fill(CLIENT_SECRET);
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
+  await expect(page.getByRole('heading', { name: 'Choose a test account' })).toBeVisible();
+  await page.context().clearCookies({ name: 'teimerr_flow' });
+  await page.getByRole('button', { name: 'Cancel' }).click();
+
+  await expect(page).toHaveURL('/setup');
+  await expect(page.getByRole('alert')).toHaveText(/expired or was started in another tab/);
+  await expect(page.getByLabel('Client ID')).toHaveValue(CLIENT_ID);
+});
+
 test('setup saves a provider only after a test sign-in, then signs its admin in', async ({ page, request }) => {
   const code = await newSetupCode(request);
   await page.goto('/setup');

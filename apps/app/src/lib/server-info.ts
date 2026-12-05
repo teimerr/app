@@ -106,6 +106,9 @@ export function serverCheckQuery(server: string) {
   return queryOptions({
     queryKey: ['server-check', server],
     queryFn: () => checkServer(server),
+    // A paused check would leave sign-in busy and block the server picker.
+    networkMode: 'always',
+    refetchOnReconnect: true,
     staleTime: (query) => (query.state.data?.ok === true ? 5 * 60_000 : 0),
     meta: { persist: false },
   });

@@ -121,7 +121,7 @@ def _restart_sign_in(request: Request, settings: SettingsDep, keys: KeysDep) -> 
         error = urlencode({"error": "invalid_request", "error_description": SIGN_IN_EXPIRED})
         location = f"{NATIVE_REDIRECT_URI}?{error}"
     elif settings.web_app_dir is not None:
-        # The web callback already explains an expired flow when app state is missing.
+        # Bare /auth lets the web app find the screen in its pending sign-in.
         location = "/auth"
     else:
         return pages.start_again()
