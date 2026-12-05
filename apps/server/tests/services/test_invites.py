@@ -49,3 +49,19 @@ async def test_an_expired_invite_can_be_replaced(database: Database) -> None:
         replacement, _ = await invites.create_invite(db, created_by=admin, email=email)
 
     assert replacement.id != original.id
+
+
+@pytest.mark.anyio
+@pytest.mark.db
+async def test_an_admin_cannot_invite_their_own_email(database: Database) -> None:
+    admin = await add_user(database, "invite-own-email-admin", role="admin")
+
+    with pytest.raises(invites.OwnEmailError):
+        async with database.user_session(admin) as db:
+            await invites.create_invite(
+                db, created_by=admin, email="INVITE-OWN-EMAIL-ADMIN@example.com"
+            )
+
+    async with database.user_session(admin) as db:
+        made = [invite for invite in await invites.list_invites(db) if invite.created_by == admin]
+    assert made == []

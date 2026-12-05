@@ -12,6 +12,52 @@ test('the account lists this device', async ({ page }) => {
   const devices = page.getByRole('list', { name: 'Signed-in devices' });
   await expect(devices.getByRole('listitem')).toHaveCount(1);
   await expect(devices.getByText('This device')).toBeVisible();
+  // Room below the last actions, so they don't sit on the screen's edge.
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true }).locator('..'))
+    .toHaveCSS('margin-bottom', '32px');
+});
+
+test('the account appears at once, when all of it has loaded', async ({ page }) => {
+  await signUp(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/v1/me/sessions', async (route) => {
+    await held;
+    await route.fallback();
+  });
+
+  await page.goto('/account');
+
+  await expect(page.getByRole('progressbar', { name: 'Loading account…' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Server' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 2 })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+  release();
+  await expect(page.getByRole('list', { name: 'Signed-in devices' }).getByRole('listitem')).toHaveCount(1);
+  await expect(page.getByRole('group', { name: 'Server' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Notifications' })).toBeVisible();
+  await expect(page.getByRole('progressbar')).toHaveCount(0);
+});
+
+test.describe('a server out of reach', () => {
+  // The aborted requests, as the browser reports them.
+  test.use({ allowedBrowserErrors: [/net::ERR_FAILED/] });
+
+  test('doesn’t keep the account loading, so Sign out stays in reach', async ({ page }) => {
+    await signUp(page);
+    const outage = (route: { abort: () => Promise<void> }) => route.abort();
+    await page.route('**/api/v1/me/sessions', outage);
+    await page.route('**/healthz', outage);
+
+    await page.goto('/account');
+
+    const devices = page.getByRole('heading', { level: 2, name: 'Signed-in devices' }).locator('..');
+    await expect(devices.getByRole('alert')).toHaveText(/^Can’t reach the server/);
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+    await page.unroute('**/api/v1/me/sessions', outage);
+    await page.unroute('**/healthz', outage);
+    await expect(page.getByRole('list', { name: 'Signed-in devices' }).getByRole('listitem')).toHaveCount(1, { timeout: 15_000 });
+  });
 });
 
 test.describe('signing another device out', () => {

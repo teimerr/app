@@ -192,6 +192,8 @@ function SelfHostedSignIn({ onBack }: { onBack: () => void }) {
   const { busy, error, start } = useSignInTo();
 
   const connect = async () => {
+    // Enter in the field connects too, and loading disables only the button.
+    if (checking) return;
     if (address.trim() === '') {
       setChecked({ ok: false, problem: 'Enter your server’s address, such as tasks.example.org.' });
       return;
@@ -230,8 +232,7 @@ function SelfHostedSignIn({ onBack }: { onBack: () => void }) {
             }}
             onConnect={() => void connect()}
           />
-          <Button className="self-center" disabled={checking} onPress={() => void connect()}>
-            {checking ? <Spinner tone="primaryForeground" label="Checking the server…" /> : null}
+          <Button className="self-center" loading={checking && 'Checking the server…'} onPress={() => void connect()}>
             <Text>Connect</Text>
           </Button>
         </>

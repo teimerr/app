@@ -1,3 +1,5 @@
+import type { Route } from '@playwright/test';
+
 import type { Invite } from '../src/lib/api';
 import { anotherDevice, expect, failedRequest, test } from './fixtures';
 import { chooseGoogleAccount, newAccount, newInvite, newSetupCode } from './helpers';
@@ -5,6 +7,14 @@ import { chooseGoogleAccount, newAccount, newInvite, newSetupCode } from './help
 // The e2e server's fake Google accepts this client (FakeGoogle in support.py).
 const CLIENT_ID = 'fake-client.apps.googleusercontent.com';
 const CLIENT_SECRET = 'fake-client-secret';
+
+/** A route handler that lets a POST through only once `held` resolves. */
+function holdingPosts(held: Promise<void>): (route: Route) => Promise<void> {
+  return async (route) => {
+    if (route.request().method() === 'POST') await held;
+    await route.fallback();
+  };
+}
 
 test('setup saves a provider only after a test sign-in, then signs its admin in', async ({ page, request }) => {
   const code = await newSetupCode(request);
@@ -32,7 +42,8 @@ test('setup saves a provider only after a test sign-in, then signs its admin in'
 });
 
 test.describe('invite management', () => {
-  test('an admin manages pending and accepted invites and opens setup', async ({ page, request, browser }) => {
+  test('an admin manages pending and accepted invites and opens setup', async ({ page, request, browser, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const code = await newSetupCode(request);
     await page.goto(`/setup?code=${code}`);
     // The code is taken out of the address so it doesn't stay in the history.
@@ -42,7 +53,8 @@ test.describe('invite management', () => {
     await page.getByLabel('Client ID').fill(CLIENT_ID);
     await page.getByLabel('Client secret').fill(CLIENT_SECRET);
     await page.getByRole('button', { name: 'Sign in with Google' }).click();
-    await chooseGoogleAccount(page, newAccount());
+    const admin = newAccount();
+    await chooseGoogleAccount(page, admin);
     await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
 
     await newInvite(request);
@@ -68,6 +80,10 @@ test.describe('invite management', () => {
     await email.fill('not-an-email');
     await submit.click();
     await expect(form.getByRole('alert')).toHaveText('Enter a valid email address.');
+    await email.fill(`${admin.toUpperCase()}@EXAMPLE.COM`);
+    await submit.click();
+    await expect(form.getByRole('alert')).toHaveText('You can’t invite your own email address.');
+    expect(createRequests).toBe(0);
 
     const account = newAccount();
     const address = `${account}@example.com`;
@@ -81,6 +97,14 @@ test.describe('invite management', () => {
     await expect(done).toHaveClass(/(?:^|\s)bg-primary(?:\s|$)/);
     await expect(result.getByRole('list')).toHaveCount(0);
     const inviteUrl = await link.textContent();
+    // The link is shown only once: the window stays until it is copied.
+    await expect(done).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(result).toBeVisible();
+    await result.getByRole('button', { name: 'Copy link' }).click();
+    await expect(done).toBeEnabled();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(inviteUrl);
+    await expect(result.getByRole('status')).toHaveCount(0);
     await done.click();
     await expect(page.getByLabel('Invite link')).toHaveCount(0);
     const invite = people.getByRole('listitem').filter({ hasText: address });
@@ -97,7 +121,19 @@ test.describe('invite management', () => {
     expect(createRequests).toBe(1);
     const otherAddress = `${newAccount()}@example.com`;
     await email.fill(otherAddress);
+    // While it creates the invite, the button shows a spinner in place of its label, at the same size.
+    const sizeBefore = await submit.boundingBox();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const holdCreate = holdingPosts(held);
+    await page.route('**/api/v1/admin/invites', holdCreate);
     await email.press('Enter');
+    await expect(submit.getByRole('progressbar', { name: 'Creating…' })).toBeVisible();
+    await expect(submit.getByText('Create invite link')).toHaveCSS('opacity', '0');
+    expect(await submit.boundingBox()).toEqual(sizeBefore);
+    release();
+    await page.unroute('**/api/v1/admin/invites', holdCreate);
+    await result.getByRole('button', { name: 'Copy link' }).click();
     await result.getByRole('button', { name: 'Done' }).click();
     const pending = people.getByRole('listitem').filter({ hasText: otherAddress });
     await pending.getByRole('button', { name: /^Revoke/ }).click();
