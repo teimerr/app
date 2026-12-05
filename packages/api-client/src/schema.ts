@@ -34,6 +34,8 @@ export interface paths {
         /**
          * Create Invite
          * @description A one-time link that lets one person sign up. It is valid for 7 days.
+         *
+         *     Returns 409 if the email already has a pending or accepted invite.
          */
         post: operations["create_invite_api_v1_admin_invites_post"];
         delete?: never;

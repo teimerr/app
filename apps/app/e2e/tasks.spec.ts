@@ -5,15 +5,41 @@ test('a person adds a task and completes it', async ({ page }) => {
   await signUp(page);
   await page.goto('/tasks');
 
-  await page.getByLabel('New task').fill('Water the plants');
-  await page.getByLabel('New task').press('Enter');
-  const task = page.getByRole('checkbox', { name: 'Water the plants' });
+  const composer = page.getByLabel('New task');
+  await expect(composer).toBeInViewport();
+  const add = page.getByRole('button', { name: 'Add task' });
+  await expect(add).toBeDisabled();
+  const center = await add.evaluate((button) => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  });
+  await page.mouse.move(center.x, center.y);
+  await expect(add).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await composer.fill('Water the plants');
+  await composer.press('Enter');
+  const open = page.getByRole('list', { name: 'Open tasks' });
+  const completed = page.getByRole('list', { name: 'Completed tasks' });
+  const task = open.getByRole('checkbox', { name: 'Water the plants' });
   await expect(task).not.toBeChecked();
-  await task.click();
-  await expect(task).toBeChecked();
-  await page.reload();
+  await task.press('Space');
 
-  await expect(page.getByRole('checkbox', { name: 'Water the plants' })).toBeChecked();
+  const completedTask = completed.getByRole('checkbox', { name: 'Water the plants' });
+  await expect(completedTask).toBeChecked();
+  await expect(completedTask).toBeFocused();
+  await expect(page.getByText('All caught up.')).toBeVisible();
+
+  const disclosure = page.getByRole('button', { name: 'Completed 1' });
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(completed).toBeHidden();
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+
+  await page.reload();
+  await expect(completedTask).toBeChecked();
+  await completedTask.click();
+  await expect(task).not.toBeChecked();
+  await expect(disclosure).toBeHidden();
 });
 
 test('a task added on one device shows on another within two seconds', async ({ page, browser }) => {
@@ -22,7 +48,7 @@ test('a task added on one device shows on another within two seconds', async ({ 
   await signIn(other, account);
 
   await page.getByLabel('New task').fill('Call Ada');
-  await page.getByRole('button', { name: 'Add' }).click();
+  await page.getByRole('button', { name: 'Add task' }).click();
 
   // No reload: the other device hears of it through its event stream.
   await expect(other.getByRole('checkbox', { name: 'Call Ada' })).toBeVisible({ timeout: 2_000 });
@@ -61,7 +87,7 @@ test('people see only their own tasks', async ({ page, browser }) => {
   const other = await anotherDevice(browser);
   await signUp(other);
 
-  await expect(other.getByText('No tasks yet. Add one above.')).toBeVisible();
+  await expect(other.getByText('Add your first task below.')).toBeVisible();
   await other.close();
 });
 

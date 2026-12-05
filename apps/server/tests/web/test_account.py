@@ -146,22 +146,28 @@ def test_admins_create_list_and_revoke_invites(
     client: TestClient, migrated_database_url: str, settings: Settings
 ) -> None:
     admin = _signed_in(migrated_database_url, settings, role="admin")
+    email = f"{admin.user_id}@example.com"
 
-    created = client.post(
-        "/api/v1/admin/invites", headers=admin.headers, json={"email": "ada@example.com"}
-    )
+    created = client.post("/api/v1/admin/invites", headers=admin.headers, json={"email": email})
     invite = created.json()
+    duplicate = client.post(
+        "/api/v1/admin/invites", headers=admin.headers, json={"email": email.upper()}
+    )
     listed = client.get("/api/v1/admin/invites", headers=admin.headers).json()
     revoked = client.delete(f"/api/v1/admin/invites/{invite['id']}", headers=admin.headers)
     listed_after = client.get("/api/v1/admin/invites", headers=admin.headers).json()
+    replaced = client.post("/api/v1/admin/invites", headers=admin.headers, json={"email": email})
 
     assert created.status_code == 201
     assert invite["url"].startswith(f"{TEST_BASE_URL}/invite?code=")
-    assert invite["email"] == "ada@example.com"
-    assert invite["id"] in [item["id"] for item in listed]
+    assert invite["email"] == email
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"] == "This email already has a pending or accepted invite."
+    assert [item["id"] for item in listed if item["email"] == email] == [invite["id"]]
     assert all("url" not in item for item in listed)
     assert revoked.status_code == 204
     assert invite["id"] not in [item["id"] for item in listed_after]
+    assert replaced.status_code == 201
 
 
 def test_an_invite_email_must_look_like_one(

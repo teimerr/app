@@ -6,10 +6,12 @@ import { useColors } from '@/lib/theme';
 export function Spinner({
   tone = 'foreground',
   label = 'Loading…',
+  size = 'small',
 }: {
   tone?: 'foreground' | 'primaryForeground';
   label?: string;
+  size?: 'small' | 'large';
 }) {
   const colors = useColors();
-  return <ActivityIndicator color={colors[tone]} aria-label={label} />;
+  return <ActivityIndicator size={size} color={colors[tone]} aria-label={label} />;
 }

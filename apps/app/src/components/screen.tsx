@@ -1,53 +1,105 @@
+import { Link, type Href } from 'expo-router';
+import { ChevronLeft } from 'lucide-react-native';
 import type { ReactNode } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
+import { useKeyboardInset } from '@/lib/keyboard-inset';
+import { cn } from '@/lib/utils';
+
+const COLUMN = 'w-full max-w-[568px]';
 
 /** A screen's frame: one column, a heading, room for the system bars. */
 export function Screen({
   title,
-  aside,
+  back,
+  masthead,
+  footer,
+  centered = false,
   children,
 }: {
   title: string;
-  /** Next to the heading, such as a link to another screen. */
-  aside?: ReactNode;
+  back?: { href: Href; label: string };
+  masthead?: ReactNode;
+  footer?: ReactNode;
+  centered?: boolean | 'wide';
   children: ReactNode;
 }) {
-  const insets = useSafeAreaInsets();
   return (
-    <ScrollView
-      className="bg-background flex-1"
-      contentContainerClassName="items-center px-4 py-8"
-      // iOS keeps content clear of the notch and home indicator itself;
-      // Android draws edge to edge, so the insets become padding there.
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={
-        Platform.OS === 'android'
-          ? { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 32 }
-          : undefined
-      }
-      keyboardShouldPersistTaps="handled"
-    >
-      <View role="main" className="w-full max-w-md gap-6">
-        <View className="flex-row items-center justify-between gap-4">
-          <Text role="heading" aria-level={1} className="text-2xl font-semibold">
-            {title}
-          </Text>
-          {aside}
-        </View>
-        {children}
-      </View>
-    </ScrollView>
+    <SafeAreaView className="bg-background flex-1">
+      <KeyboardAvoidingView
+        className="flex-1"
+        behavior={footer && Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          className="flex-1"
+          contentContainerClassName={cn(
+            'items-center px-5 pb-4',
+            centered === true && 'grow justify-center',
+            centered === 'wide' && 'min-[672px]:grow min-[672px]:justify-center min-[672px]:py-4',
+          )}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View
+            role="main"
+            aria-label={title}
+            className={cn(
+              COLUMN,
+              masthead ? 'gap-2 min-[672px]:gap-3 min-[672px]:pt-6' : 'gap-[18px] pt-5',
+              centered === true && 'items-center',
+              centered === 'wide' && 'min-[672px]:pt-0',
+            )}
+          >
+            {back ? <BackLink {...back} /> : null}
+            {masthead ?? (
+              <Text
+                role="heading"
+                aria-level={1}
+                className={cn(
+                  'text-[29px] font-medium leading-tight tracking-[-1.3px] sm:text-4xl sm:tracking-[-1.6px]',
+                  centered === 'wide' && 'min-[672px]:text-center',
+                )}
+              >
+                {title}
+              </Text>
+            )}
+            {children}
+          </View>
+        </ScrollView>
+        {footer ? <ScreenFooter>{footer}</ScreenFooter> : null}
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+function BackLink({ href, label }: { href: Href; label: string }) {
+  return (
+    <Link href={href} asChild>
+      <Button variant="ghost" size="sm" className="self-start px-2.5">
+        <Icon as={ChevronLeft} size={16} className="text-muted-foreground" aria-hidden />
+        <Text className="text-muted-foreground">{label}</Text>
+      </Button>
+    </Link>
+  );
+}
+
+function ScreenFooter({ children }: { children: ReactNode }) {
+  const keyboardInset = useKeyboardInset();
+  return (
+    <View className="items-center px-5 py-3" style={{ marginBottom: keyboardInset }}>
+      <View className={COLUMN}>{children}</View>
+    </View>
   );
 }
 
 /** A titled group of a screen's content. */
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <View className="gap-3">
-      <Text role="heading" aria-level={2} className="text-lg font-semibold">
+    <View className="border-border gap-3 border-t pt-5">
+      <Text role="heading" aria-level={2} className="text-lg font-medium">
         {title}
       </Text>
       {children}

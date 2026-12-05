@@ -17,7 +17,7 @@ export function Field({
   const id = useId();
   const ref = useRef<ComponentRef<typeof TextInput>>(null);
   return (
-    <View className="gap-2">
+    <View className="gap-1.5">
       <Label nativeID={id} onPress={() => ref.current?.focus()}>
         {label}
       </Label>

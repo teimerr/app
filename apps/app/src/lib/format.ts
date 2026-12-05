@@ -5,7 +5,7 @@ export function formatDate(iso: string): string {
   return dateFormat.format(new Date(iso));
 }
 
-/** A server's address as people say it: without https://. */
+/** A server's display address, including its port. */
 export function serverName(server: string): string {
-  return server.replace(/^https:\/\//, '');
+  return server.replace(/^https?:\/\//i, '');
 }

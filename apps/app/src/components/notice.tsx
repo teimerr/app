@@ -13,11 +13,11 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'error'; c
       role={tone === 'error' ? 'alert' : 'status'}
       aria-live={tone === 'error' ? 'assertive' : 'polite'}
       className={cn(
-        'rounded-md border px-3 py-2',
-        tone === 'error' ? 'border-destructive bg-background' : 'border-border bg-muted',
+        'border-s-[3px] px-4 py-3.5',
+        tone === 'error' ? 'border-destructive bg-destructive-container' : 'border-muted-foreground bg-card',
       )}
     >
-      <Text className={cn('text-sm', tone === 'error' ? 'text-destructive' : 'text-foreground')}>
+      <Text className={tone === 'error' ? 'text-destructive-container-foreground' : undefined}>
         {children}
       </Text>
     </View>

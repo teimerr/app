@@ -232,22 +232,24 @@ def test_an_invite_signs_up_one_person(
 
 
 @pytest.mark.parametrize(
-    ("login_email", "verified", "accepted"),
+    ("same_email", "verified", "accepted"),
     [
-        ("Ada@Example.com", True, True),
-        ("ada@example.com", False, False),
-        ("eve@example.com", True, False),
+        (True, True, True),
+        (True, False, False),
+        (False, True, False),
     ],
 )
 def test_an_invite_for_an_email_needs_that_verified_email(
     browser: TestClient,
     google: FakeGoogle,
     migrated_database_url: str,
-    login_email: str,
+    same_email: bool,
     verified: bool,
     accepted: bool,
 ) -> None:
-    code = _invite(migrated_database_url, email="ada@example.com")
+    recipient = f"{_new_sub()}@example.com"
+    code = _invite(migrated_database_url, email=recipient)
+    login_email = recipient.upper() if same_email else "eve@example.com"
 
     location, _ = browser_sign_in(
         browser, google, sub=_new_sub(), invite=code, email=login_email, email_verified=verified

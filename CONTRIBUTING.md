@@ -14,7 +14,17 @@ docker compose up -d --wait db   # Postgres 18 + pgvector for the tests and the 
 
 ## Running the app
 
-The web app and the server share one origin: sign-in comes back to `BASE_URL/auth`. Build the web app and let the server serve it:
+For day-to-day web development, run this from the repository root:
+
+```sh
+pnpm dev
+```
+
+Open `http://localhost:8081`, choose **Sign in with Google**, and continue as the prefilled `dev` account. It has admin access on the local test instance. Expo updates the browser when you edit the frontend. The API uses a separate test database that is discarded when you stop the command with Ctrl+C. If you change the Python code, restart the command.
+
+To run on another port, use `pnpm dev --port 8084`.
+
+To try the production web build with a persistent database and a real provider, build the web app and let the server serve it on the same origin:
 
 ```sh
 pnpm --filter @teimerr/app web:export

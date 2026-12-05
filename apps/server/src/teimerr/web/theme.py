@@ -21,7 +21,7 @@ _Hex = Annotated[str, Field(pattern=_HEX_COLOR)]
 
 
 class Colors(BaseModel):
-    """Every color of one scheme. The page uses three; all must be colors."""
+    """Every color of one scheme, including the ones used by the error page."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, alias_generator=to_camel)
 
@@ -41,14 +41,22 @@ class Colors(BaseModel):
     accent_foreground: _Hex
     destructive: _Hex
     destructive_foreground: _Hex
+    destructive_container: _Hex
+    destructive_container_foreground: _Hex
     border: _Hex
     input: _Hex
     ring: _Hex
+    scrim: _Hex
 
     def css_variables(self) -> str:
         return (
             f" --background: {self.background}; --foreground: {self.foreground};"
             f" --muted-foreground: {self.muted_foreground};"
+            f" --card: {self.card}; --border: {self.border}; --input: {self.input};"
+            f" --primary: {self.primary}; --primary-foreground: {self.primary_foreground};"
+            f" --destructive: {self.destructive};"
+            f" --destructive-container: {self.destructive_container};"
+            f" --destructive-container-foreground: {self.destructive_container_foreground};"
         )
 
 

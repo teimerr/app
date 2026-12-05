@@ -69,9 +69,15 @@ def _invite(info: InviteInfo) -> Invite:
 async def create_invite(
     body: InviteRequest, admin: AdminDep, database: DatabaseDep, settings: SettingsDep
 ) -> NewInvite:
-    """A one-time link that lets one person sign up. It is valid for 7 days."""
-    async with database.user_session(admin.user_id) as db:
-        info, code = await invites.create_invite(db, created_by=admin.user_id, email=body.email)
+    """A one-time link that lets one person sign up. It is valid for 7 days.
+
+    Returns 409 if the email already has a pending or accepted invite.
+    """
+    try:
+        async with database.user_session(admin.user_id) as db:
+            info, code = await invites.create_invite(db, created_by=admin.user_id, email=body.email)
+    except invites.EmailAlreadyInvitedError as error:
+        raise ApiError(409, "This email already has a pending or accepted invite.") from error
     return NewInvite(**_invite(info).model_dump(), url=invite_url(settings.base_url, code))
 
 

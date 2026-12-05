@@ -6,10 +6,45 @@ test('the app opens on sign-in, with the methods this server offers', async ({ p
 
   await expect(page).toHaveURL('/sign-in');
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Teimerr' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  // The web app belongs to its server: no other servers to choose.
-  await expect(page.getByText('Use a self-hosted server')).toHaveCount(0);
+  const google = page.getByRole('button', { name: 'Sign in with Google' });
+  await expect(google).toBeVisible();
+  await expect(google).toHaveCSS('width', '198px');
+  const server = page.getByRole('group', { name: 'Server' });
+  await expect(server.getByText('localhost:8082', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect to a different server' })).toBeVisible();
 });
+
+test('sign-in is centered on a wide screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/sign-in');
+  const screen = page.getByRole('main', { name: 'Sign in to Teimerr' });
+  await expect(screen.getByRole('heading')).toHaveCSS('text-align', 'center');
+  await expect.poll(() => screen.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return Math.abs(bounds.top + bounds.height / 2 - innerHeight / 2);
+  })).toBeLessThan(3);
+});
+
+for (const { address, destination } of [
+  { address: 'tasks.example.org', destination: 'https://tasks.example.org/sign-in' },
+  { address: 'localhost:8084', destination: 'http://localhost:8084/sign-in' },
+]) {
+  test(`opens the sign-in page on ${address}`, async ({ page }) => {
+    await page.route(destination, (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<h1>Server sign-in</h1>' }),
+    );
+    await page.goto('/sign-in');
+    await page.getByRole('button', { name: 'Connect to a different server' }).click();
+    const field = page.getByRole('textbox', { name: 'Server address' });
+    await field.fill('file:///tmp');
+    await field.press('Enter');
+    await expect(page.getByRole('alert')).toHaveText(/enter a server address/i);
+    await field.fill(address);
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(page).toHaveURL(destination);
+    await expect(page.getByRole('heading', { name: 'Server sign-in' })).toBeVisible();
+  });
+}
 
 test('someone with an account signs in and stays signed in across a reload', async ({ page }) => {
   const account = await signUp(page);
@@ -17,7 +52,7 @@ test('someone with an account signs in and stays signed in across a reload', asy
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page).toHaveURL('/sign-in');
 
-  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseGoogleAccount(page, account);
   await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
   await page.reload();
@@ -27,7 +62,7 @@ test('someone with an account signs in and stays signed in across a reload', asy
 
 test('a new person without an invite is told the server is invite-only', async ({ page }) => {
   await page.goto('/sign-in');
-  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseGoogleAccount(page, newAccount());
 
   await expect(page).toHaveURL('/sign-in');
@@ -36,12 +71,12 @@ test('a new person without an invite is told the server is invite-only', async (
 
 test('cancelling at Google comes back to sign-in', async ({ page }) => {
   await page.goto('/sign-in');
-  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await page.getByRole('button', { name: 'Cancel' }).click();
 
   await expect(page).toHaveURL('/sign-in');
   await expect(page.getByRole('alert')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeEnabled();
 });
 
 test("a server that isn't set up yet points to setup", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { CLOUD_LOGIN_METHODS, DEFAULT_SERVER_URL, type LoginMethod } from '@teimerr/core';
+import { CLOUD_LOGIN_METHODS, DEFAULT_SERVER_URL, normalizeServerUrl, type LoginMethod } from '@teimerr/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Redirect } from 'expo-router';
 import { useState } from 'react';
@@ -8,13 +8,14 @@ import { Field } from '@/components/field';
 import { LoginButtons } from '@/components/login-buttons';
 import { Notice } from '@/components/notice';
 import { Screen } from '@/components/screen';
+import { ServerCard } from '@/components/server-card';
 import { Spinner } from '@/components/spinner';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/lib/auth';
+import { leaveFor } from '@/lib/browser';
 import { messageFor } from '@/lib/errors';
 import { useFlash } from '@/lib/flash';
-import { serverName } from '@/lib/format';
 import {
   checkServer,
   checkTypedServer,
@@ -61,14 +62,18 @@ function useSignInTo() {
 
 /** The web app belongs to the server that serves it: only that server's methods. */
 function WebSignIn({ message }: { message: string | null }) {
+  const [switching, setSwitching] = useState(false);
   const server = webServer();
   const check = useServerCheck(server);
   const { busy, error, start } = useSignInTo();
   const queryClient = useQueryClient();
+  if (switching) {
+    return <WebServerAddress onBack={() => setSwitching(false)} />;
+  }
   return (
-    <Screen title="Sign in to Teimerr">
+    <Screen title="Sign in to Teimerr" centered="wide">
+      <ServerCard server={server} />
       {message !== null ? <Notice tone="error">{message}</Notice> : null}
-      <Text className="text-muted-foreground">{serverName(server)}</Text>
       {check.data === undefined ? (
         <Spinner />
       ) : check.data.ok ? (
@@ -80,16 +85,56 @@ function WebSignIn({ message }: { message: string | null }) {
           }
         />
       ) : (
-        <View className="gap-3">
+        <View className="gap-4">
           <Notice tone="error">{check.data.problem}</Notice>
           <Link href="/setup" asChild>
-            <Button variant="outline">
+            <Button variant="outline" className="self-center">
               <Text>Set up this server</Text>
             </Button>
           </Link>
         </View>
       )}
       {error !== null ? <Notice tone="error">{error}</Notice> : null}
+      <Button variant="secondary" className="self-center" onPress={() => setSwitching(true)}>
+        <Text>Connect to a different server</Text>
+      </Button>
+    </Screen>
+  );
+}
+
+/** The destination handles sign-in on its own origin, with its own session cookie. */
+function WebServerAddress({ onBack }: { onBack: () => void }) {
+  const [address, setAddress] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const connect = () => {
+    const input = address.trim();
+    try {
+      const local = /^localhost(?:[:/?#]|$)/i.test(input);
+      const server = normalizeServerUrl(local ? `http://${input}` : input);
+      leaveFor(`${server}/sign-in`);
+    } catch {
+      setError('Enter a server address, such as tasks.example.org.');
+    }
+  };
+
+  return (
+    <Screen title="Connect to a different server" centered="wide">
+      <ServerAddressField
+        address={address}
+        error={error}
+        onChange={(value) => {
+          setAddress(value);
+          setError(null);
+        }}
+        onConnect={connect}
+      />
+      <Button className="self-center" onPress={connect}>
+        <Text>Connect</Text>
+      </Button>
+      <Button variant="ghost" className="self-center" onPress={onBack}>
+        <Text>Back to sign in</Text>
+      </Button>
     </Screen>
   );
 }
@@ -103,7 +148,7 @@ function WebSignIn({ message }: { message: string | null }) {
 function PhoneSignIn({ message }: { message: string | null }) {
   const [selfHosted, setSelfHosted] = useState(false);
   return (
-    <Screen title="Sign in to Teimerr">
+    <Screen title={selfHosted ? 'Connect to a different server' : 'Sign in to Teimerr'} centered="wide">
       {message !== null ? <Notice tone="error">{message}</Notice> : null}
       {selfHosted ? (
         <SelfHostedSignIn onBack={() => setSelfHosted(false)} />
@@ -120,7 +165,8 @@ function CloudSignIn({ onSelfHosted }: { onSelfHosted: () => void }) {
   const { busy, error, start } = useSignInTo();
   const methods = cloud.data === undefined ? CLOUD_LOGIN_METHODS : cloud.data.ok ? cloud.data.methods : [];
   return (
-    <View className="gap-6">
+    <View className="gap-4">
+      <ServerCard server={DEFAULT_SERVER_URL} />
       <LoginButtons
         methods={methods}
         busy={busy}
@@ -130,8 +176,8 @@ function CloudSignIn({ onSelfHosted }: { onSelfHosted: () => void }) {
       />
       {cloud.data !== undefined && !cloud.data.ok ? <Notice tone="error">{cloud.data.problem}</Notice> : null}
       {error !== null ? <Notice tone="error">{error}</Notice> : null}
-      <Button variant="link" onPress={onSelfHosted}>
-        <Text>Use a self-hosted server</Text>
+      <Button variant="secondary" className="self-center" onPress={onSelfHosted}>
+        <Text>Connect to a different server</Text>
       </Button>
     </View>
   );
@@ -139,7 +185,7 @@ function CloudSignIn({ onSelfHosted }: { onSelfHosted: () => void }) {
 
 function SelfHostedSignIn({ onBack }: { onBack: () => void }) {
   const [address, setAddress] = useState(() =>
-    serverName(storage.getString(STORAGE_KEYS.lastSelfHostedServer) ?? ''),
+    storage.getString(STORAGE_KEYS.lastSelfHostedServer) ?? '',
   );
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState<ServerCheck | null>(null);
@@ -155,47 +201,70 @@ function SelfHostedSignIn({ onBack }: { onBack: () => void }) {
     setChecking(false);
     setChecked(result);
     if (result.ok) {
-      setAddress(serverName(result.server));
       storage.set(STORAGE_KEYS.lastSelfHostedServer, result.server);
     }
   };
 
   return (
-    <View className="gap-6">
-      <Field
-        label="Server address"
-        error={checked !== null && !checked.ok ? checked.problem : null}
-        value={address}
-        onChangeText={(text) => {
-          setAddress(text);
-          setChecked(null);
-        }}
-        onSubmitEditing={() => void connect()}
-        placeholder="tasks.example.org…"
-        autoCapitalize="none"
-        autoCorrect={false}
-        autoComplete="url"
-        spellCheck={false}
-        inputMode="url"
-        keyboardType="url"
-        returnKeyType="go"
-      />
+    <View className="gap-4">
       {checked?.ok === true ? (
-        <LoginButtons
-          methods={checked.methods}
-          busy={busy}
-          onPress={(method) => void start(() => checkServer(checked.server), method)}
-        />
+        <>
+          <ServerCard server={checked.server} />
+          <LoginButtons
+            methods={checked.methods}
+            busy={busy}
+            onPress={(method) => void start(() => checkServer(checked.server), method)}
+          />
+          <Button variant="ghost" className="self-center" onPress={() => setChecked(null)}>
+            <Text>Change server</Text>
+          </Button>
+        </>
       ) : (
-        <Button disabled={checking} onPress={() => void connect()}>
-          {checking ? <Spinner tone="primaryForeground" label="Checking the server…" /> : null}
-          <Text>Connect</Text>
-        </Button>
+        <>
+          <ServerAddressField
+            address={address}
+            error={checked?.problem ?? null}
+            onChange={(text) => {
+              setAddress(text);
+              setChecked(null);
+            }}
+            onConnect={() => void connect()}
+          />
+          <Button className="self-center" disabled={checking} onPress={() => void connect()}>
+            {checking ? <Spinner tone="primaryForeground" label="Checking the server…" /> : null}
+            <Text>Connect</Text>
+          </Button>
+        </>
       )}
       {error !== null ? <Notice tone="error">{error}</Notice> : null}
-      <Button variant="link" onPress={onBack}>
+      <Button variant="ghost" className="self-center" onPress={onBack}>
         <Text>Back to Teimerr Cloud</Text>
       </Button>
     </View>
+  );
+}
+
+function ServerAddressField({ address, error, onChange, onConnect }: {
+  address: string;
+  error: string | null;
+  onChange: (address: string) => void;
+  onConnect: () => void;
+}) {
+  return (
+    <Field
+      label="Server address"
+      error={error}
+      value={address}
+      onChangeText={onChange}
+      onSubmitEditing={onConnect}
+      placeholder="tasks.example.org"
+      autoCapitalize="none"
+      autoCorrect={false}
+      autoComplete="url"
+      spellCheck={false}
+      inputMode="url"
+      keyboardType="url"
+      returnKeyType="go"
+    />
   );
 }
