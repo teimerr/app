@@ -54,6 +54,7 @@ class Colors(BaseModel):
             f" --muted-foreground: {self.muted_foreground};"
             f" --card: {self.card}; --border: {self.border}; --input: {self.input};"
             f" --primary: {self.primary}; --primary-foreground: {self.primary_foreground};"
+            f" --accent: {self.accent};"
             f" --destructive: {self.destructive};"
             f" --destructive-container: {self.destructive_container};"
             f" --destructive-container-foreground: {self.destructive_container_foreground};"

@@ -72,10 +72,15 @@ _CHOOSER = """<!doctype html>
     input {{ min-height: 48px; padding: 0 12px; border: 1px solid var(--input);
              border-radius: 8px; background: var(--background); }}
     .actions {{ display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }}
-    button {{ min-height: 44px; padding: 0 20px; border: 1px solid var(--input);
+    button {{ min-height: 44px; padding: 0 20px; border: 0;
               border-radius: 100px; background: transparent; cursor: pointer; }}
-    .continue {{ border-color: var(--primary); background: var(--primary);
-                 color: var(--primary-foreground); }}
+    .continue {{ background: var(--primary); color: var(--primary-foreground); }}
+    @media (hover: hover) {{
+      button:hover {{ background: var(--accent); }}
+      .continue:hover {{ background: color-mix(in srgb, var(--primary) 90%, transparent); }}
+    }}
+    button:active {{ background: var(--accent); }}
+    .continue:active {{ background: color-mix(in srgb, var(--primary) 85%, transparent); }}
     :focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
   </style>
 </head>
@@ -87,9 +92,13 @@ _CHOOSER = """<!doctype html>
       <input type="hidden" name="url" value="{url}">
       <label>Test account <input name="sub" value="{account}" autocomplete="off"></label>
       <div class="actions">
+        <button type="submit" form="cancel" name="choice" value="cancel">Cancel</button>
         <button type="submit" name="choice" value="continue" class="continue">Continue</button>
-        <button type="submit" name="choice" value="cancel">Cancel</button>
       </div>
+    </form>
+    <!-- Continue is the account form's default submit button when Enter is pressed. -->
+    <form id="cancel" method="post" action="/__e2e/google/consent">
+      <input type="hidden" name="url" value="{url}">
     </form>
   </main>
 </body></html>

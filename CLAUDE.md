@@ -95,3 +95,9 @@ The checks named in brackets enforce a rule today. Rules without one get a check
 - Before coding a PR, write a short design note with the tradeoffs and a recommendation, and get it approved.
 - One decision, one file in `docs/decisions/`.
 - Expo changes every SDK. Read the docs for the SDK in `apps/app/package.json` (<https://docs.expo.dev/llms.txt>) rather than relying on memory, and add Expo packages with `pnpm --filter @teimerr/app exec expo install <package>`.
+
+## Buttons
+
+- In horizontal action groups, place Cancel on the left and the primary action, such as Continue, on the right. Keep the rendered and keyboard tab orders aligned. Pressing Enter in a form field should still submit the primary action.
+- Use the ghost style for Cancel when it sits beside a primary action. Reserve outlined buttons for standalone actions that need a visible boundary. Keep the keyboard focus ring on both.
+- Use the shared Button for app actions, including branded ones. Make hover, press, focus, and disabled states visible in light and dark themes. Bundle artwork for first-render controls so it can appear with the control.
