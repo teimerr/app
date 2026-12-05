@@ -1,6 +1,6 @@
 # 0033. Staging deploys the published images with Kamal
 
-- Status: accepted
+- Status: accepted; deploys from the maintainer's laptop are superseded by [0037](0037-staging-deploys-every-published-commit.md)
 - Date: 2026-11-19
 
 ## Context
