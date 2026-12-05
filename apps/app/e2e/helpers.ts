@@ -52,3 +52,19 @@ export async function signIn(page: Page, account: string): Promise<void> {
   await chooseGoogleAccount(page, account);
   await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
 }
+
+/** The app's requests that change tasks: an add, or a status change of one task. */
+export const TASK_CHANGES = /\/api\/v1\/tasks(\/[^/?]+)?(\?.*)?$/;
+
+/**
+ * Resolves when the server has saved the next task change of this kind. The
+ * screen shows a change before it is sent and marks nothing while it is on its
+ * way, so a test that needs the server to have it waits for the answer.
+ */
+export async function taskSaved(page: Page, method: 'POST' | 'PATCH', timeout?: number): Promise<void> {
+  await page.waitForResponse(
+    (response) =>
+      response.request().method() === method && TASK_CHANGES.test(response.url()) && response.ok(),
+    { timeout },
+  );
+}

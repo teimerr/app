@@ -1,5 +1,5 @@
-import { anotherDevice, expect, test } from './fixtures';
-import { signIn, signUp } from './helpers';
+import { anotherDevice, expect, failedRequest, test } from './fixtures';
+import { signIn, signUp, TASK_CHANGES, taskSaved } from './helpers';
 
 test('a person adds a task and completes it', async ({ page }) => {
   await signUp(page);
@@ -55,34 +55,41 @@ test('a task added on one device shows on another within two seconds', async ({ 
   await other.close();
 });
 
-test('changes made offline show at once and are sent once back online', async ({ page, context }) => {
-  await signUp(page);
-  await page.getByLabel('New task').fill('Before the tunnel');
-  await page.getByLabel('New task').press('Enter');
-  await expect(page.getByText('Waiting to sync')).toHaveCount(0);
+test.describe('a device that goes offline', () => {
+  // A refetch still on its way when the network drops, as the browser reports it.
+  test.use({ allowedBrowserErrors: [/net::ERR_INTERNET_DISCONNECTED/] });
 
-  await context.setOffline(true);
-  await expect(page.getByText(/You’re offline/)).toBeVisible();
-  await page.getByLabel('New task').fill('In the tunnel');
-  await page.getByLabel('New task').press('Enter');
-  await page.getByRole('checkbox', { name: 'Before the tunnel' }).click();
+  test('changes made offline show at once and are sent once back online', async ({ page, context }) => {
+    await signUp(page);
+    const added = taskSaved(page, 'POST');
+    await page.getByLabel('New task').fill('Before the tunnel');
+    await page.getByLabel('New task').press('Enter');
+    await added;
 
-  await expect(page.getByRole('checkbox', { name: 'In the tunnel' })).toBeVisible();
-  await expect(page.getByRole('checkbox', { name: 'Before the tunnel' })).toBeChecked();
-  await expect(page.getByText('Waiting to sync')).toHaveCount(2);
+    await context.setOffline(true);
+    await expect(page.getByText(/You’re offline/)).toBeVisible();
+    await page.getByLabel('New task').fill('In the tunnel');
+    await page.getByLabel('New task').press('Enter');
+    await page.getByRole('checkbox', { name: 'Before the tunnel' }).click();
 
-  await context.setOffline(false);
-  await expect(page.getByText('Waiting to sync')).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByRole('checkbox', { name: 'In the tunnel' })).not.toBeChecked();
-  await expect(page.getByRole('checkbox', { name: 'Before the tunnel' })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: 'In the tunnel' })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: 'Before the tunnel' })).toBeChecked();
+
+    const sent = Promise.all([taskSaved(page, 'POST'), taskSaved(page, 'PATCH')]);
+    await context.setOffline(false);
+    await sent;
+    await page.reload();
+    await expect(page.getByRole('checkbox', { name: 'In the tunnel' })).not.toBeChecked();
+    await expect(page.getByRole('checkbox', { name: 'Before the tunnel' })).toBeChecked();
+  });
 });
 
 test('people see only their own tasks', async ({ page, browser }) => {
   await signUp(page);
+  const added = taskSaved(page, 'POST');
   await page.getByLabel('New task').fill('Private to the first person');
   await page.getByLabel('New task').press('Enter');
-  await expect(page.getByText('Waiting to sync')).toHaveCount(0);
+  await added;
 
   const other = await anotherDevice(browser);
   await signUp(other);
@@ -104,12 +111,13 @@ test.describe('a server that is out of reach while the browser is online', () =>
     await page.getByLabel('New task').fill('Sent after the outage');
     await page.getByLabel('New task').press('Enter');
     await expect(page.getByText(/server can’t be reached/)).toBeVisible();
-    await expect(page.getByText('Waiting to sync')).toHaveCount(1);
-    await page.unroute('**/api/v1/tasks', outage);
-    await page.unroute('**/healthz', outage);
+    await expect(page.getByRole('checkbox', { name: 'Sent after the outage' })).toBeVisible();
 
     // The app asks the server's health check until it answers, then sends.
-    await expect(page.getByText('Waiting to sync')).toHaveCount(0, { timeout: 15_000 });
+    const sent = taskSaved(page, 'POST', 15_000);
+    await page.unroute('**/api/v1/tasks', outage);
+    await page.unroute('**/healthz', outage);
+    await sent;
     await page.reload();
     await expect(page.getByRole('checkbox', { name: 'Sent after the outage' })).toBeVisible();
   });
@@ -126,10 +134,51 @@ test('a change still waiting its turn survives a reload', async ({ page }) => {
   await page.getByLabel('New task').fill('Done before the reload');
   await page.getByLabel('New task').press('Enter');
   await page.getByRole('checkbox', { name: 'Done before the reload' }).click();
+  const completed = taskSaved(page, 'PATCH', 10_000);
   await page.reload();
 
-  await expect(page.getByText('Waiting to sync')).toHaveCount(0, { timeout: 10_000 });
+  await completed;
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await page.reload();
   await expect(page.getByRole('checkbox', { name: 'Done before the reload' })).toBeChecked();
+});
+
+test.describe('a change the server refuses', () => {
+  test.use({ allowedBrowserErrors: [failedRequest(422)] });
+
+  test('shows at once, then is undone and reported', async ({ page }) => {
+    await signUp(page);
+    const added = taskSaved(page, 'POST');
+    await page.getByLabel('New task').fill('Pay the rent');
+    await page.getByLabel('New task').press('Enter');
+    await added;
+
+    // Hold each change until the test has seen it on screen, then refuse it.
+    let refuse = () => {};
+    const refused = new Promise<void>((resolve) => {
+      refuse = resolve;
+    });
+    await page.route(TASK_CHANGES, async (route) => {
+      if (route.request().method() === 'GET') return route.continue();
+      await refused;
+      await route.fulfill({
+        status: 422,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({ type: 'about:blank', title: 'Refused', status: 422, detail: 'Refused for the test.' }),
+      });
+    });
+
+    const rent = page.getByRole('checkbox', { name: 'Pay the rent' });
+    const plants = page.getByRole('checkbox', { name: 'Water the plants' });
+    await rent.click();
+    await page.getByLabel('New task').fill('Water the plants');
+    await page.getByLabel('New task').press('Enter');
+    await expect(rent).toBeChecked();
+    await expect(plants).not.toBeChecked();
+
+    refuse();
+    await expect(rent).not.toBeChecked();
+    await expect(plants).toHaveCount(0);
+    await expect(page.getByText('A change wasn’t saved: Refused for the test.')).toBeVisible();
+  });
 });

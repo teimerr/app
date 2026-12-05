@@ -9,9 +9,30 @@ test('the app opens on sign-in, with the methods this server offers', async ({ p
   const google = page.getByRole('button', { name: 'Sign in with Google' });
   await expect(google).toBeVisible();
   await expect(google).toHaveCSS('width', '198px');
+  const artwork = google.locator('img');
+  await expect(artwork).toHaveAttribute('src', /^data:image\/png;base64,/);
+  await expect(artwork).toHaveJSProperty('naturalWidth', 540);
   const server = page.getByRole('group', { name: 'Server' });
   await expect(server.getByText('localhost:8082', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Connect to a different server' })).toBeVisible();
+});
+
+test.describe('mouse interaction', () => {
+  test.use({ colorScheme: 'dark', hasTouch: false });
+
+  test('the Google sign-in artwork responds to hover and press', async ({ page }) => {
+    await page.goto('/sign-in');
+    const google = page.getByRole('button', { name: 'Sign in with Google' });
+    await expect(google.locator('img')).toHaveJSProperty('naturalWidth', 540);
+    const resting = await google.screenshot();
+    await google.hover();
+    const hovered = await google.screenshot();
+    expect(hovered).not.toEqual(resting);
+    await page.mouse.down();
+    expect(await google.screenshot()).not.toEqual(hovered);
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
+  });
 });
 
 test('sign-in is centered on a wide screen', async ({ page }) => {
@@ -60,10 +81,12 @@ test('someone with an account signs in and stays signed in across a reload', asy
   await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
 });
 
-test('a new person without an invite is told the server is invite-only', async ({ page }) => {
+test('submitting a new account with Enter shows that the server is invite-only', async ({ page }) => {
   await page.goto('/sign-in');
   await page.getByRole('button', { name: 'Sign in with Google' }).click();
-  await chooseGoogleAccount(page, newAccount());
+  const account = page.getByRole('textbox', { name: 'Test account' });
+  await account.fill(newAccount());
+  await account.press('Enter');
 
   await expect(page).toHaveURL('/sign-in');
   await expect(page.getByRole('alert')).toHaveText(/invite-only/);
@@ -72,7 +95,10 @@ test('a new person without an invite is told the server is invite-only', async (
 test('cancelling at Google comes back to sign-in', async ({ page }) => {
   await page.goto('/sign-in');
   await page.getByRole('button', { name: 'Sign in with Google' }).click();
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('button')).toHaveText(['Cancel', 'Continue']);
+  const cancel = page.getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toHaveCSS('border-top-width', '0px');
+  await cancel.click();
 
   await expect(page).toHaveURL('/sign-in');
   await expect(page.getByRole('alert')).toBeVisible();

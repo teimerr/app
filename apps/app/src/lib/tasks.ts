@@ -13,7 +13,8 @@ import { withWaitingChanges, type WaitingChange } from './waiting-changes';
 
 /**
  * Tasks: listed from the server, added and completed with the change shown
- * at once.
+ * at once, as if it had already been saved. Nothing marks a change still on
+ * its way; one the server refuses is undone and the list says it wasn't saved.
  *
  * The cache holds only what the server said. Changes still on their way are
  * drawn over it from the mutation queue (`useTaskList`), so a refetch can't
@@ -47,7 +48,13 @@ export function registerTaskMutations(queryClient: QueryClient, api: ApiClient):
         : [task, ...tasks],
     );
   };
-  const refetch = () => queryClient.invalidateQueries({ queryKey: TASKS });
+  // A change leaves the queue without waiting for this refetch. If the
+  // network drops, the refetch waits for it to come back, and TanStack resumes
+  // paused changes before paused queries: the changes queued behind this one
+  // would never be sent.
+  const refetch = () => {
+    void queryClient.invalidateQueries({ queryKey: TASKS });
+  };
 
   queryClient.setMutationDefaults(ADD, {
     scope: SCOPE,
@@ -79,7 +86,7 @@ function waitingChange(mutation: Mutation<unknown, Error, unknown>): WaitingChan
 
 /**
  * The task list as the person should see it: the server's, with the changes
- * still waiting applied in order. `waiting` names the tasks with one.
+ * still waiting applied in order.
  */
 export function useTaskList(api: ApiClient) {
   const query = useQuery({ queryKey: TASKS, queryFn: () => unwrap(api.GET('/api/v1/tasks')) });
@@ -87,11 +94,11 @@ export function useTaskList(api: ApiClient) {
     filters: { mutationKey: TASKS, status: 'pending' },
     select: waitingChange,
   });
-  const shown = withWaitingChanges(
+  const tasks = withWaitingChanges(
     query.data,
     changes.filter((change) => change !== null),
   );
-  return { ...shown, error: query.error };
+  return { tasks, error: query.error };
 }
 
 export function useAddTask() {

@@ -14,15 +14,17 @@ export type WaitingChange =
   | { kind: 'add'; id: string; title: string; createdAt: string }
   | { kind: 'set-status'; id: string; status: TaskLike['status'] };
 
-/** The tasks as the person should see them, and the IDs of those with a change waiting. */
+/**
+ * The tasks as the person should see them: each waiting change shown as if
+ * the server had already taken it. A change the server refuses leaves the
+ * queue, so the task falls back to what the server holds.
+ */
 export function withWaitingChanges<T extends TaskLike>(
   tasks: readonly T[] | undefined,
   changes: readonly WaitingChange[],
-): { tasks: (T | TaskLike)[] | undefined; waiting: Set<string> } {
+): (T | TaskLike)[] | undefined {
   let shown: (T | TaskLike)[] | undefined = tasks === undefined ? undefined : [...tasks];
-  const waiting = new Set<string>();
   for (const change of changes) {
-    waiting.add(change.id);
     if (change.kind === 'add') {
       const list = shown ?? [];
       if (!list.some((task) => task.id === change.id)) {
@@ -41,5 +43,5 @@ export function withWaitingChanges<T extends TaskLike>(
       shown = shown?.map((task) => (task.id === change.id ? { ...task, status: change.status } : task));
     }
   }
-  return { tasks: shown, waiting };
+  return shown;
 }
