@@ -60,3 +60,4 @@ Name the file `NNNN-short-kebab-title.md` and keep it to roughly 10 to 30 lines.
 - [0034. Migrations run before the new code starts, and work with the code already running](0034-migrations-run-first-and-work-with-the-running-code.md)
 - [0035. Staging runs Postgres on its own server; managed Postgres is chosen before Cloud opens](0035-staging-postgres-on-its-own-server.md)
 - [0036. Database backups are nightly dumps to Hetzner Object Storage](0036-backups-are-dumps-to-object-storage.md)
+- [0037. Staging deploys every published commit from the ops repo's workflow](0037-staging-deploys-every-published-commit.md)

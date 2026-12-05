@@ -273,3 +273,20 @@ jobs:
             exit 0
           fi
           docker buildx imagetools create --tag "$IMAGE:edge" "$IMAGE:sha-$SHA"
+
+  # teimerr/base deploys the commit to staging, unless staging already runs a
+  # newer one (decision 0037). A job of its own after "publish", because
+  # bin/deploy there checks that "Publish image" succeeded. STAGING_DEPLOY_TOKEN
+  # can only run teimerr/base's workflows.
+  deploy-staging:
+    name: Deploy staging
+    needs: publish
+    if: github.repository == 'teimerr/app'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Start teimerr/base's deploy
+        env:
+          GH_TOKEN: ${{ secrets.STAGING_DEPLOY_TOKEN }}
+        run: gh workflow run deploy-staging.yml --repo teimerr/base --ref main -f commit="${GITHUB_SHA::7}" -f newer=true
