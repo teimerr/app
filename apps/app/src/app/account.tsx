@@ -1,5 +1,5 @@
 import { decodeQuery } from "@teimerr/core";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Redirect, router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useState, type ReactNode } from "react";
@@ -36,7 +36,7 @@ import {
 } from "@/lib/account";
 import type { ApiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { messageFor } from "@/lib/errors";
+import { messageFor, OfflineError } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
 import { PUSH_SUPPORTED } from "@/lib/push";
 
@@ -60,7 +60,8 @@ function AccountLoading() {
 
 /**
  * The screen appears once, with everything the server has for it, so nothing
- * moves in after it is drawn. A part that failed shows its error in its place.
+ * moves in after it is drawn. A part that failed, or that waits for a server
+ * out of reach, says so in its place; Sign out is always there once it's drawn.
  */
 function AccountScreen({ api, server }: { api: ApiClient; server: string }) {
   const me = useMe(api);
@@ -68,14 +69,19 @@ function AccountScreen({ api, server }: { api: ApiClient; server: string }) {
   const isAdmin = me.data?.role === "admin";
   const invites = useInvites(api, isAdmin);
   const { signOut } = useAuth();
-  if (me.isPending || sessions.isPending || (isAdmin && invites.isPending)) {
-    return <AccountLoading />;
+  // Once drawn, the screen stays: a member made admin meanwhile doesn't blank it.
+  const [drawn, setDrawn] = useState(false);
+  if (!drawn) {
+    if (onItsWay(me) || onItsWay(sessions) || (isAdmin && onItsWay(invites))) {
+      return <AccountLoading />;
+    }
+    setDrawn(true);
   }
   return (
     <Screen title="Account" back={BACK}>
       <ServerCard server={server} />
       {me.data === undefined ? (
-        <Notice tone="error">{messageFor(me.error)}</Notice>
+        <Notice tone="error">{missingMessage(me.error)}</Notice>
       ) : (
         <View className="gap-0.5">
           {me.data.display_name && me.data.display_name !== me.data.email ? (
@@ -97,6 +103,16 @@ function AccountScreen({ api, server }: { api: ApiClient; server: string }) {
       </View>
     </Screen>
   );
+}
+
+/** A request still being made. One paused until the server is back doesn't count. */
+function onItsWay(query: Pick<UseQueryResult, "isPending" | "fetchStatus">): boolean {
+  return query.isPending && query.fetchStatus === "fetching";
+}
+
+/** Why a part has no data: its error, or, with none, a request paused until the server is back. */
+function missingMessage(error: Error | null): string {
+  return messageFor(error ?? new OfflineError());
 }
 
 function Notifications({ api }: { api: ApiClient }) {
@@ -160,7 +176,7 @@ function Devices({ api }: { api: ApiClient }) {
   return (
     <Section title="Signed-in devices">
       {sessions.data === undefined ? (
-        <Notice tone="error">{messageFor(sessions.error)}</Notice>
+        <Notice tone="error">{missingMessage(sessions.error)}</Notice>
       ) : (
         <SettingsList label="Signed-in devices">
           {sessions.data.map((device) => (
@@ -272,7 +288,9 @@ function InvitedUsers({ api, ownEmail }: { api: ApiClient; ownEmail: string }) {
         Invite someone to create an account with a one-time link.
       </Text>
       <CreateInviteDialog api={api} ownEmail={ownEmail} />
-      {invites.error !== null ? <Notice tone="error">{messageFor(invites.error)}</Notice> : null}
+      {invites.error !== null || (invites.data === undefined && !onItsWay(invites)) ? (
+        <Notice tone="error">{missingMessage(invites.error)}</Notice>
+      ) : null}
       {people.length > 0 ? (
         <SettingsList label="Invited users">
           {people.map((invite) => {

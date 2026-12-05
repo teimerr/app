@@ -122,6 +122,8 @@ function CodeStep({ code, onChange, enter }: { code: string; onChange: (code: st
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const submit = async () => {
+    // Enter in the field submits too, and loading disables only the button.
+    if (busy) return;
     if (code.trim() === '') {
       setMissing(true);
       return;
@@ -211,7 +213,7 @@ function ProviderStep({
           ? 'Enter the new Google client. Signing in with it here saves it. Nobody’s account changes.'
           : 'In your Google Cloud project, create an OAuth client of type “Web application” and add this redirect URI to it.'}
       </Text>
-      <CopyValue label="Redirect URI" value={provider.redirect_uri} action="Copy" />
+      <CopyValue label="Redirect URI" value={provider.redirect_uri} action={Platform.OS === 'web' ? 'Copy' : 'Share'} />
       <Field
         label="Client ID"
         error={missing && clientId.trim() === '' ? 'Enter the client ID.' : null}

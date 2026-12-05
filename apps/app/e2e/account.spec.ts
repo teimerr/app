@@ -39,6 +39,27 @@ test('the account appears at once, when all of it has loaded', async ({ page }) 
   await expect(page.getByRole('progressbar')).toHaveCount(0);
 });
 
+test.describe('a server out of reach', () => {
+  // The aborted requests, as the browser reports them.
+  test.use({ allowedBrowserErrors: [/net::ERR_FAILED/] });
+
+  test('doesn’t keep the account loading, so Sign out stays in reach', async ({ page }) => {
+    await signUp(page);
+    const outage = (route: { abort: () => Promise<void> }) => route.abort();
+    await page.route('**/api/v1/me/sessions', outage);
+    await page.route('**/healthz', outage);
+
+    await page.goto('/account');
+
+    const devices = page.getByRole('heading', { level: 2, name: 'Signed-in devices' }).locator('..');
+    await expect(devices.getByRole('alert')).toHaveText(/^Can’t reach the server/);
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+    await page.unroute('**/api/v1/me/sessions', outage);
+    await page.unroute('**/healthz', outage);
+    await expect(page.getByRole('list', { name: 'Signed-in devices' }).getByRole('listitem')).toHaveCount(1, { timeout: 15_000 });
+  });
+});
+
 test.describe('signing another device out', () => {
   // The other device's stream and refresh are refused once it is signed out.
   test.use({ allowedBrowserErrors: [failedRequest(400), failedRequest(401)] });

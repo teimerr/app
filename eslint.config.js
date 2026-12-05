@@ -30,7 +30,7 @@ const projectSyntaxRules = [
     selector:
       "JSXElement[openingElement.name.name=/^(Button|AlertDialogAction|AlertDialogCancel)$/] JSXElement[openingElement.name.name='Spinner']",
     message:
-      "Give the Button `loading` (the spinner's label) instead of a Spinner inside it. A loading button keeps its size and covers its label with the spinner, so nothing moves under the pointer.",
+      "Give the button `loading` (the spinner's label) instead of a Spinner inside it. A loading button keeps its size and covers its label with the spinner, so nothing moves under the pointer.",
   },
 ];
 // Colors and fonts come from @teimerr/core's theme, which the server's error

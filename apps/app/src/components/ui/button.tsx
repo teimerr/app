@@ -74,39 +74,54 @@ const spinnerTone: Record<Variant, keyof Colors> = {
   danger: 'destructive',
 };
 
-type ButtonProps = Omit<React.ComponentProps<typeof Pressable>, 'children'> &
-  VariantProps<typeof buttonVariants> & {
-    children?: ReactNode;
-    /**
-     * While set, the spinner's label: the button can't be pressed, and a
-     * spinner covers its content, which keeps its place so the button keeps
-     * its size and nothing around it moves.
-     */
-    loading?: string | false;
-  };
+/**
+ * What `loading` does to anything styled as a button (Button, and the alert
+ * dialog's Action and Cancel). While it is set, it is the spinner's label: the
+ * button can't be pressed, and a spinner covers its content, which keeps its
+ * place so the button keeps its size and nothing around it moves.
+ */
+type Loading = { loading?: string | false };
 
-function Button({ className, variant, size, disabled, loading, children, ...props }: ButtonProps) {
+function buttonLoading(
+  variant: Variant | null | undefined,
+  loading: Loading['loading'],
+  disabled: boolean | null | undefined,
+) {
   const busy = typeof loading === 'string';
   const textClass = buttonTextVariants({ variant });
+  return {
+    disabled: disabled === true || busy,
+    textClass: busy ? cn(textClass, 'opacity-0') : textClass,
+    spinner: busy ? (
+      <View className="absolute inset-0 items-center justify-center" pointerEvents="none">
+        <Spinner tone={spinnerTone[variant ?? 'default']} label={loading} />
+      </View>
+    ) : null,
+    busy,
+  };
+}
+
+type ButtonProps = Omit<React.ComponentProps<typeof Pressable>, 'children'> &
+  VariantProps<typeof buttonVariants> &
+  Loading & { children?: ReactNode };
+
+function Button({ className, variant, size, disabled, loading, children, ...props }: ButtonProps) {
+  const state = buttonLoading(variant, loading, disabled);
   return (
-    <TextClassContext.Provider value={busy ? cn(textClass, 'opacity-0') : textClass}>
+    <TextClassContext.Provider value={state.textClass}>
       <Pressable
-        className={cn(buttonVariants({ variant, size, disabled: disabled === true || busy }), className)}
-        disabled={disabled === true || busy}
-        aria-busy={busy}
+        className={cn(buttonVariants({ variant, size, disabled: state.disabled }), className)}
+        disabled={state.disabled}
+        aria-busy={state.busy}
         role="button"
         {...props}
       >
         {children}
-        {busy ? (
-          <View className="absolute inset-0 items-center justify-center" pointerEvents="none">
-            <Spinner tone={spinnerTone[variant ?? 'default']} label={loading} />
-          </View>
-        ) : null}
+        {state.spinner}
       </Pressable>
     </TextClassContext.Provider>
   );
 }
 
-export { Button, buttonTextVariants, buttonVariants };
-export type { ButtonProps };
+export { Button, buttonLoading, buttonTextVariants, buttonVariants };
+export type { ButtonProps, Loading };

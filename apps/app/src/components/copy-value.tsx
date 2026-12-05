@@ -25,7 +25,8 @@ export function CopyValue({
   value: string;
   action: string;
   hideLabel?: boolean;
-  onResult?: (result: ShareResult) => void;
+  /** Called with the value that was copied or shared, which may have changed since. */
+  onResult?: (result: ShareResult, value: string) => void;
 }) {
   const id = useId();
   const [result, setResult] = useState<ShareResult | null>(null);
@@ -35,9 +36,12 @@ export function CopyValue({
   useEffect(() => () => clearTimeout(timer.current), []);
 
   function press() {
-    void shareLink(value).then((next) => {
+    // Cleared first, so a second copy changes the live region and is announced again.
+    setResult(null);
+    const copying = value;
+    void shareLink(copying).then((next) => {
       setResult(next);
-      onResult?.(next);
+      onResult?.(next, copying);
       if (next === 'copied' || next === 'shared') {
         setChecked(true);
         clearTimeout(timer.current);

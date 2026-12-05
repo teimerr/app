@@ -31,10 +31,11 @@ export function CreateInviteDialog({ api, ownEmail }: { api: ApiClient; ownEmail
   const [emailError, setEmailError] = useState<string | null>(null);
   // The link is shown only once, so the window stays open until it was copied
   // or shared. A copy that failed counts too: the person is told to select the
-  // link instead, which the app can't see.
-  const [linkTaken, setLinkTaken] = useState(false);
+  // link instead, which the app can't see. Kept by link, so a copy of an
+  // earlier link that finishes late doesn't count for the next one.
+  const [takenLink, setTakenLink] = useState<string | null>(null);
   const address = email.trim();
-  const mustTakeLink = create.data !== undefined && !linkTaken;
+  const mustTakeLink = create.data !== undefined && takenLink !== create.data.url;
 
   function submit() {
     if (creating.current || create.data !== undefined) return;
@@ -61,7 +62,6 @@ export function CreateInviteDialog({ api, ownEmail }: { api: ApiClient; ownEmail
     if (!next) {
       setEmail('');
       setEmailError(null);
-      setLinkTaken(false);
       create.reset();
     }
   }
@@ -112,8 +112,8 @@ export function CreateInviteDialog({ api, ownEmail }: { api: ApiClient; ownEmail
             hideLabel
             value={create.data.url}
             action={Platform.OS === 'web' ? 'Copy link' : 'Share link'}
-            onResult={(result) => {
-              if (result !== 'dismissed') setLinkTaken(true);
+            onResult={(result, link) => {
+              if (result !== 'dismissed') setTakenLink(link);
             }}
           />
         )}
