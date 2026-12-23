@@ -6,11 +6,11 @@ members = ["apps/server"]
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.16.2",
+    "httpx2>=2.18.0",
     "psycopg[binary]>=3.3.9",
     "pyright[nodejs]>=1.1.414",
     "pytest>=9.2.0",
-    "ruff>=0.17.5",
+    "ruff>=0.17.6",
     "teimerr-server",
 ]
 
